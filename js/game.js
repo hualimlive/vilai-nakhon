@@ -1,5 +1,5 @@
 // Rules engine. Pure state changes; no UI. State is plain JSON (saved to localStorage).
-import { RESOURCES, generateBoard } from './board.js';
+import { RESOURCES, generateBoard, updateBoardTopology } from './board.js';
 import { randInt, shuffle } from './rng.js';
 
 export const COST = {
@@ -175,13 +175,42 @@ export function buildSettlement(s, pid, v, free = false) {
   updateLongestRoad(s); // may cut an opponent's road
   return discovered;
 }
+export function revealFogAtEdge(s, pid, eid) {
+  if (s.phase === 'setup') return { revealed: [], gains: [] };
+  const ed = s.board.edges[eid];
+  const revealed = [];
+  const gains = [];
+  const seen = new Set();
+  for (const vid of [ed.a, ed.b]) {
+    for (const hid of s.board.vertices[vid].hexes) {
+      if (seen.has(hid)) continue;
+      seen.add(hid);
+      const h = s.board.hexes[hid];
+      if (!h.fog) continue;
+      h.fog = false;
+      revealed.push(h);
+      if (h.res === 'any') {
+        gains.push({ hex: h.id, pid, res: 'any', n: 1 });
+      } else if (h.res && s.bank[h.res] > 0) {
+        s.players[pid].res[h.res]++;
+        s.bank[h.res]--;
+        gains.push({ hex: h.id, pid, res: h.res, n: 1 });
+      }
+    }
+  }
+  if (revealed.length) updateBoardTopology(s.board);
+  return { revealed, gains };
+}
+
 export function buildRoad(s, pid, e, free = false) {
   const p = s.players[pid];
   if (!free) pay(s, p, COST.road);
   s.eOwner[e] = pid;
   if (s.eKind) s.eKind[e] = 'road';
   p.roadsLeft--;
+  const rev = revealFogAtEdge(s, pid, e);
   updateLongestRoad(s);
+  return rev;
 }
 export function buildShip(s, pid, e, free = false) {
   const p = s.players[pid];
@@ -190,7 +219,9 @@ export function buildShip(s, pid, e, free = false) {
   if (!s.eKind) s.eKind = Array(s.board.edges.length).fill(null);
   s.eKind[e] = 'ship';
   p.shipsLeft = (p.shipsLeft ?? 15) - 1;
+  const rev = revealFogAtEdge(s, pid, e);
   updateLongestRoad(s);
+  return rev;
 }
 export function buildCity(s, pid, v) {
   const p = s.players[pid];
@@ -212,6 +243,7 @@ export function setupGrant(s, pid, v) {
   const gains = [];
   for (const h of s.board.vertices[v].hexes) {
     const hx = s.board.hexes[h];
+    if (hx.fog) continue;
     if (hx.res === 'any') {
       gains.push({ hex: h, pid, res: 'any', n: 1 });
     } else if (hx.res && s.bank[hx.res] > 0) {
@@ -251,7 +283,7 @@ export function applyRoll(s, d) {
 export function produce(s, sum) {
   const grants = [];
   for (const h of s.board.hexes) {
-    if (h.num !== sum || h.id === s.robber || !h.res) continue;
+    if (h.fog || h.num !== sum || h.id === s.robber || !h.res) continue;
     for (const v of h.verts) {
       const o = s.vOwner[v];
       if (o) grants.push({ hex: h.id, pid: o.p, res: h.res, n: o.type === 'city' ? 2 : 1 });

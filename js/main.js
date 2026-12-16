@@ -567,7 +567,7 @@ async function moveRobber(pid) {
     await sleep(500);
   } else {
     banner('แตะช่องที่จะส่งโจรไป 🦹 (ช่องนั้นจะไม่ได้ของ)');
-    const cands = S.board.hexes.filter(h => h.terrain !== 'sea' && h.id !== S.robber).map(h => h.id);
+    const cands = S.board.hexes.filter(h => h.terrain !== 'sea' && !h.fog && h.id !== S.robber).map(h => h.id);
     hex = await awaitPick('robber', cands, false, 'วางโจร');
   }
   S.robber = hex;
@@ -692,23 +692,28 @@ async function execBotAction(pid, a) {
       else ev(`${p.name} สร้างบ้านใหม่ 🏠`);
       break;
     }
-    case 'ship':
-      if (!G.canAfford(p, G.COST.ship) || !G.legalShips(S, pid).includes(a.e)) return false;
-      G.buildShip(S, pid, a.e); snd.build();
-      ev(`${p.name} ต่อเรือออกทะเล ⛵`);
-      break;
-    case 'road':
+    case 'road': {
       if (!G.legalRoads(S, pid).includes(a.e)) return false;
+      let rev;
       if (a.free) {
         if (S.freeRoads <= 0) return false;
-        G.buildRoad(S, pid, a.e, true); S.freeRoads--;
+        rev = G.buildRoad(S, pid, a.e, true); S.freeRoads--;
       } else {
         if (!G.canAfford(p, G.COST.road)) return false;
-        G.buildRoad(S, pid, a.e);
+        rev = G.buildRoad(S, pid, a.e);
       }
       snd.build();
       ev(`${p.name} สร้างถนน`);
+      if (rev && rev.revealed.length) await handleFogReveal(pid, rev);
       break;
+    }
+    case 'ship': {
+      if (!G.canAfford(p, G.COST.ship) || !G.legalShips(S, pid).includes(a.e)) return false;
+      const rev = G.buildShip(S, pid, a.e); snd.build();
+      ev(`${p.name} ต่อเรือออกทะเล ⛵`);
+      if (rev && rev.revealed.length) await handleFogReveal(pid, rev);
+      break;
+    }
     case 'dev':
       if (!G.canAfford(p, G.COST.dev) || !S.devDeck.length) return false;
       G.buyDev(S, pid); snd.coin();
@@ -872,9 +877,9 @@ async function humanBuild(k) {
   const id = await awaitPick(k, cands, true, k === 'road' ? 'สร้างถนน' : k === 'ship' ? 'วางเรือ' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
   if (id === null) { banner('🌸 สร้าง แลก หรือกด ✅ จบตา'); updateHUD(); return; }
   pushUndo(k === 'road' ? 'สร้างถนน' : k === 'ship' ? 'วางเรือ' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
-  let discovered = false;
-  if (k === 'road') G.buildRoad(S, 0, id);
-  else if (k === 'ship') G.buildShip(S, 0, id);
+  let discovered = false, rev = null;
+  if (k === 'road') rev = G.buildRoad(S, 0, id);
+  else if (k === 'ship') rev = G.buildShip(S, 0, id);
   else if (k === 'settlement') discovered = G.buildSettlement(S, 0, id);
   else G.buildCity(S, 0, id);
   RV.recordEvent(S, 0, k, { id, vp: G.totalVP(S, 0) });
@@ -882,6 +887,10 @@ async function humanBuild(k) {
   snd.build();
   if (discovered) { snd.win(); banner('🌴 แม่บุกเบิกเกาะโอเอซิสสำเร็จ! (+2 แต้มโบนัส)'); }
   else banner(k === 'road' ? 'สร้างถนนแล้ว 🛤️' : k === 'ship' ? 'ต่อเรือออกทะเลแล้ว ⛵' : k === 'settlement' ? 'สร้างบ้านแล้ว 🏠' : 'อัปเกรดเป็นเมืองแล้ว 🏰');
+  if (rev && rev.revealed.length) {
+    undoStack = []; // revealing hidden fog is irreversible
+    await handleFogReveal(0, rev);
+  }
   afterHumanAction();
 }
 
@@ -1232,6 +1241,19 @@ function oasisModal(n) {
     };
     openModal(render(), handler);
   });
+}
+
+async function handleFogReveal(pid, rev) {
+  const p = S.players[pid];
+  updateHUD();
+  const names = rev.revealed.map(h => (h.terrain === 'oasis' ? `🌴 โอเอซิส (เลข ${h.num})` : h.terrain === 'sea' ? '🌊 ทะเลเปิด' : `${EMO[h.res]} ${RN[h.res]} (เลข ${h.num})`)).join(', ');
+  const foundOasis = rev.revealed.some(h => h.terrain === 'oasis');
+  if (foundOasis) snd.win();
+  else snd.coin();
+  if (p.isBot) bubble(pid, foundOasis ? '🌴 เจอเกาะโอเอซิสในหมอกแล้ว!' : `☁️ เปิดหมอกเจอ ${names}!`);
+  ev(`☁️ ${pid === 0 ? 'แม่' : p.name} เปิดหมอกเจอ ${names}!`);
+  if (rev.gains.length) await resolveGains(rev.gains);
+  else await sleep(500);
 }
 
 async function resolveGains(gains) {

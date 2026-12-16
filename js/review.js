@@ -17,7 +17,7 @@ function vertexHexInfo(s, v) {
   let pips = 0;
   for (const h of V.hexes) {
     const hx = s.board.hexes[h];
-    if (!hx.res || !hx.num) continue;
+    if (hx.fog || !hx.res || !hx.num) continue;
     const p = PIPS[hx.num] || 0;
     pips += p;
     hexes.push({ res: hx.res, num: hx.num, pips: p });
@@ -134,7 +134,7 @@ export function recordRollProduction(s, sum, gains) {
       const mult = o.type === 'city' ? 2 : 1;
       for (const h of s.board.vertices[v].hexes) {
         const hx = s.board.hexes[h];
-        if (!hx.res || !hx.num) continue;
+        if (hx.fog || !hx.res || !hx.num) continue;
         if (h === s.robber) {
           if (hx.num === sum) H.mom.robberBlocks++;
         } else {
@@ -165,7 +165,7 @@ function momProductionNow(s) {
     const m = o.type === 'city' ? 2 : 1;
     for (const h of s.board.vertices[v].hexes) {
       const hx = s.board.hexes[h];
-      if (hx.res && hx.num) {
+      if (!hx.fog && hx.res && hx.num) {
         if (hx.res !== 'any') prod[hx.res] += PIPS[hx.num] * m;
         totalPips += PIPS[hx.num] * m;
       }

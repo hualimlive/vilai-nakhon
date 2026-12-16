@@ -1,4 +1,4 @@
-// Board geometry: classic 19-hex island OR Seafarers Oasis archipelago (Mainland + Sea Strait + Oasis Island).
+// Board geometry: classic 19-hex island OR Seafarers Fog Island (West & East Islands + 13-hex Fog Sea hiding Oases).
 import { shuffle, randInt } from './rng.js';
 
 export const RESOURCES = ['wood', 'brick', 'sheep', 'wheat', 'ore'];
@@ -7,7 +7,7 @@ export const TERRAIN_RES = {
 };
 export const MAPS = {
   classic: { name: 'เกาะคลาสสิก', emo: '🏝️', desc: 'เกาะมาตรฐาน 19 ช่อง' },
-  oasis: { name: 'ล่องเรือหาโอเอซิส', emo: '⛵', desc: 'ต่อเรือข้ามทะเลไกลไปเกาะโอเอซิส (+2 แต้มบุกเบิก + เลือกของฟรี!)' },
+  oasis: { name: 'เกาะหมอกโอเอซิส', emo: '☁️', desc: 'ล่องเรือเปิดหมอก ☁️ ค้นหาเกาะโอเอซิส (+2 แต้มบุกเบิก + เลือกของฟรี!)' },
 };
 /** Number of ways to roll each sum with two dice ("pips"). */
 export const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1 };
@@ -15,42 +15,63 @@ export const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const SQ3 = Math.sqrt(3);
 
+export function updateBoardTopology(board) {
+  const { hexes, vertices, edges } = board;
+  for (const v of vertices) {
+    v.isLand = false;
+    v.island = -1;
+    for (const hid of v.hexes) {
+      const h = hexes[hid];
+      if (!h.fog && h.terrain !== 'sea') {
+        v.isLand = true;
+        if (v.island < 0 || h.island === 0) v.island = h.island;
+      }
+    }
+  }
+  for (const e of edges) {
+    const hasRevealedLand = e.hexes.some(hid => !hexes[hid].fog && hexes[hid].terrain !== 'sea');
+    const hasSeaOrFog = e.hexes.some(hid => hexes[hid].fog || hexes[hid].terrain === 'sea');
+    e.canRoad = hasRevealedLand;
+    e.canSea = hasSeaOrFog;
+  }
+}
+
 export function generateBoard(mapType = 'classic') {
-  let specs; // { q, r, terrain, island }
+  let specs; // { q, r, terrain, island, fog }
   if (mapType === 'oasis') {
-    // Seafarers archipelago: 15-hex Mainland (island 0) + 5-hex Sea Strait + 3-hex Oasis Island (island 1).
-    const mainCoords = [
-      [-1, -2], [0, -2], [1, -2],
-      [-2, -1], [-1, -1], [0, -1],
-      [-2, 0], [-1, 0], [0, 0],
-      [-3, 1], [-2, 1], [-1, 1],
-      [-3, 2], [-2, 2], [-1, 2],
+    // Authentic Catan Seafarers — The Fog Island (29-hex symmetric hexagonal frame):
+    // West Starting Island (8 hexes) + East Starting Island (8 hexes) + Center Fog Sea (13 hidden hexes).
+    const westCoords = [
+      [-1, -2], [-2, -1], [-1, -1], [-3, 0], [-2, 0], [-3, 1], [-2, 1], [-3, 2],
     ];
-    const seaCoords = [
-      // 3-hex-wide open sea (15 sea hexes): requires 5+ ships to reach Oasis Island!
-      [2, -2], [1, -1], [1, 0], [0, 1], [0, 2],
-      [3, -2], [2, -1], [2, 0], [1, 1], [1, 2],
-      [4, -2], [3, -1], [3, 0], [2, 1], [2, 2],
+    const eastCoords = [
+      [3, -2], [2, -1], [3, -1], [2, 0], [3, 0], [1, 1], [2, 1], [1, 2],
     ];
-    const oasisCoords = [
-      [4, -1], [4, 0], [3, 1],
+    const fogCoords = [
+      [0, -2], [1, -2], [2, -2],
+      [0, -1], [1, -1],
+      [-1, 0], [0, 0], [1, 0],
+      [-1, 1], [0, 1],
+      [-2, 2], [-1, 2], [0, 2],
     ];
-    // Plenty of wood & sheep on mainland so everyone can build ships!
-    const mainTerr = shuffle([
+    const startTerr = shuffle([
       'forest', 'forest', 'forest',
       'pasture', 'pasture', 'pasture',
       'hills', 'hills', 'hills',
       'fields', 'fields', 'fields',
-      'mountains', 'mountains',
+      'mountains', 'mountains', 'mountains',
       'desert',
     ]);
-    const oasisSide = shuffle(['mountains', 'fields', 'hills', 'forest']).slice(0, 2);
+    // Hidden inside the 13 fog tiles: 2 Oases + 5 rich resource islands + 6 open sea tiles!
+    const fogTerr = shuffle([
+      'oasis', 'oasis',
+      'mountains', 'fields', 'hills', 'forest', 'pasture',
+      'sea', 'sea', 'sea', 'sea', 'sea', 'sea',
+    ]);
     specs = [
-      ...mainCoords.map(([q, r], i) => ({ q, r, terrain: mainTerr[i], island: 0 })),
-      ...seaCoords.map(([q, r]) => ({ q, r, terrain: 'sea', island: -1 })),
-      { q: oasisCoords[0][0], r: oasisCoords[0][1], terrain: oasisSide[0], island: 1 },
-      { q: oasisCoords[1][0], r: oasisCoords[1][1], terrain: 'oasis', island: 1 },
-      { q: oasisCoords[2][0], r: oasisCoords[2][1], terrain: oasisSide[1], island: 1 },
+      ...westCoords.map(([q, r], i) => ({ q, r, terrain: startTerr[i], island: 0, fog: false })),
+      ...eastCoords.map(([q, r], i) => ({ q, r, terrain: startTerr[i + 8], island: 0, fog: false })),
+      ...fogCoords.map(([q, r], i) => ({ q, r, terrain: fogTerr[i], island: fogTerr[i] === 'sea' ? -1 : 1, fog: true })),
     ];
   } else {
     const coords = [];
@@ -63,16 +84,15 @@ export function generateBoard(mapType = 'classic') {
       ...Array(4).fill('forest'), ...Array(3).fill('hills'), ...Array(4).fill('pasture'),
       ...Array(4).fill('fields'), ...Array(3).fill('mountains'), 'desert',
     ]);
-    specs = coords.map(([q, r], i) => ({ q, r, terrain: terrains[i], island: 0 }));
+    specs = coords.map(([q, r], i) => ({ q, r, terrain: terrains[i], island: 0, fog: false }));
   }
 
   const rawHexes = specs.map((sp, i) => ({
     id: i, q: sp.q, r: sp.r,
     x: SQ3 * (sp.q + sp.r / 2), y: 1.5 * sp.r,
-    terrain: sp.terrain, island: sp.island,
+    terrain: sp.terrain, island: sp.island, fog: !!sp.fog,
     res: TERRAIN_RES[sp.terrain] || null, num: null, verts: [], edges: [],
   }));
-  // Center board around (0, 0) so camera framing stays symmetric for any archipelago shape.
   const xs = rawHexes.map(h => h.x), ys = rawHexes.map(h => h.y);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
   const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
@@ -82,22 +102,29 @@ export function generateBoard(mapType = 'classic') {
   const neighbors = hexes.map(h =>
     DIRS.map(([dq, dr]) => index.get(`${h.q + dq},${h.r + dr}`)).filter(x => x !== undefined));
 
-  // Number tokens: no two red numbers (6/8) adjacent, and no equal numbers adjacent.
-  const landCount = hexes.filter(h => h.terrain !== 'desert' && h.terrain !== 'sea').length;
-  const baseNums = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
-  const nums = landCount === 17 ? [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11] : baseNums;
+  // Assign number tokens: visible land hexes get balanced numbers; hidden fog land hexes get pre-rolled numbers revealed on discovery.
   const isRed = n => n === 6 || n === 8;
+  const visLand = hexes.filter(h => !h.fog && h.terrain !== 'desert' && h.terrain !== 'sea');
+  const baseNums = visLand.length === 15
+    ? [3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 11, 11]
+    : [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
   for (let tries = 0; tries < 5000; tries++) {
-    const ns = shuffle(nums.slice());
+    const ns = shuffle(baseNums.slice());
     let k = 0;
-    for (const h of hexes) h.num = (h.terrain === 'desert' || h.terrain === 'sea') ? null : ns[k++];
-    const oasisHex = hexes.find(h => h.terrain === 'oasis');
-    if (oasisHex && ![5, 6, 8, 9].includes(oasisHex.num)) continue;
-    const bad = hexes.some(h => h.num && neighbors[h.id].some(n => {
+    for (const h of visLand) h.num = ns[k++];
+    const bad = visLand.some(h => neighbors[h.id].some(n => {
       const m = hexes[n].num;
       return m && (m === h.num || (isRed(m) && isRed(h.num)));
     }));
     if (!bad) break;
+  }
+  // Hidden fog land/oasis numbers (revealed only when fog is cleared)
+  const oasisNums = shuffle([5, 6, 8, 9]);
+  const fogLandNums = shuffle([3, 4, 5, 9, 10, 11]);
+  let oi = 0, fi = 0;
+  for (const h of hexes) {
+    if (!h.fog || h.terrain === 'sea' || h.terrain === 'desert') continue;
+    h.num = h.terrain === 'oasis' ? oasisNums[oi++ % oasisNums.length] : fogLandNums[fi++ % fogLandNums.length];
   }
 
   // Vertices and edges, de-duplicated by position.
@@ -115,10 +142,6 @@ export function generateBoard(mapType = 'classic') {
         vertices.push({ id: vid, x, y, hexes: [], edges: [], adj: [], port: null, island: -1, isLand: false });
       }
       vertices[vid].hexes.push(h.id);
-      if (h.terrain !== 'sea') {
-        vertices[vid].isLand = true;
-        if (vertices[vid].island < 0) vertices[vid].island = h.island;
-      }
       h.verts.push(vid);
     }
     for (let i = 0; i < 6; i++) {
@@ -137,33 +160,28 @@ export function generateBoard(mapType = 'classic') {
       h.edges.push(eid);
     }
   }
-  for (const e of edges) {
-    const hasLand = e.hexes.some(hid => hexes[hid].terrain !== 'sea');
-    const hasSea = e.hexes.some(hid => hexes[hid].terrain === 'sea');
-    e.canRoad = hasLand;
-    e.canSea = hasSea;
-  }
+  const board = { mapType, hexes, vertices, edges, ports: [], robber: 0 };
+  updateBoardTopology(board);
 
-  // Harbours on outer coastal land edges (not facing the inner sea strait).
-  const coast = edges.filter(e => e.hexes.length === 1 && hexes[e.hexes[0]].terrain !== 'sea').map(e => {
+  // Harbours on outer coastal land edges (not facing the fog sea).
+  const coast = edges.filter(e => e.hexes.length === 1 && !hexes[e.hexes[0]].fog && hexes[e.hexes[0]].terrain !== 'sea').map(e => {
     const va = vertices[e.a], vb = vertices[e.b];
     return { e, ang: Math.atan2((va.y + vb.y) / 2, (va.x + vb.x) / 2) };
   }).sort((p, q) => p.ang - q.ang);
   const portCount = Math.min(9, coast.length);
   const types = shuffle(['any', 'any', 'any', 'any', 'wood', 'brick', 'sheep', 'wheat', 'ore']).slice(0, portCount);
   const offset = randInt(coast.length);
-  const ports = [];
   for (let i = 0; i < portCount; i++) {
     const e = coast[(offset + Math.round((i * coast.length) / portCount)) % coast.length].e;
     const h = hexes[e.hexes[0]];
     const va = vertices[e.a], vb = vertices[e.b];
     const mx = (va.x + vb.x) / 2, my = (va.y + vb.y) / 2;
     const dx = mx - h.x, dy = my - h.y, d = Math.hypot(dx, dy);
-    ports.push({ type: types[i], edge: e.id, a: e.a, b: e.b, x: mx + (dx / d) * 0.72, y: my + (dy / d) * 0.72 });
+    board.ports.push({ type: types[i], edge: e.id, a: e.a, b: e.b, x: mx + (dx / d) * 0.72, y: my + (dy / d) * 0.72 });
     va.port = types[i];
     vb.port = types[i];
   }
 
-  const robber = hexes.find(h => h.terrain === 'desert').id;
-  return { mapType, hexes, vertices, edges, ports, robber };
+  board.robber = hexes.find(h => !h.fog && h.terrain === 'desert').id;
+  return board;
 }

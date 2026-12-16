@@ -161,6 +161,19 @@ export class Renderer {
 
     // Tiles
     for (const h of s.board.hexes) {
+      if (h.fog) {
+        const [cx, cy] = this.P(h.x, h.y);
+        const gr = c.createRadialGradient(cx, cy, z * 0.1, cx, cy, z);
+        gr.addColorStop(0, '#eaf7fd'); gr.addColorStop(1, '#98cce3');
+        this.hexPath(c, h, 0.96); c.fillStyle = gr; c.fill();
+        c.strokeStyle = 'rgba(255,255,255,0.65)'; c.lineWidth = z * 0.04; c.stroke();
+        this.emoji(c, '☁️', cx - z * 0.34, cy - z * 0.28, z * 0.36);
+        this.emoji(c, '☁️', cx + z * 0.34, cy + z * 0.26, z * 0.34);
+        c.fillStyle = '#1b6d96'; c.font = `900 ${z * 0.42}px sans-serif`;
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText('?', cx, cy);
+        continue;
+      }
       if (h.terrain === 'sea') {
         const [cx, cy] = this.P(h.x, h.y);
         c.save();
@@ -284,6 +297,8 @@ export class Renderer {
     const c = this.ctx, s = this.s, z = this.size;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (!s) { c.fillStyle = '#0e4a75'; c.fillRect(0, 0, this.w, this.h); return; }
+    const fogSig = s.board.hexes.map(h => (h.fog ? '1' : '0')).join('');
+    if (this.fogSig !== fogSig) { this.fogSig = fogSig; this.staticDirty = true; }
     if (this.staticDirty) this.buildStatic();
     c.drawImage(this.static, 0, 0, this.w, this.h);
 

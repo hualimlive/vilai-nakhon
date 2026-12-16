@@ -89,6 +89,7 @@ function production(s, pid) {
     if (!o || o.p !== pid) return;
     for (const h of s.board.vertices[v].hexes) {
       const hx = s.board.hexes[h];
+      if (hx.fog) continue;
       if (hx.res === 'any' && hx.num) {
         const share = (PIPS[hx.num] * (o.type === 'city' ? 2 : 1)) / 5;
         for (const r of RESOURCES) prod[r] += share;
@@ -105,7 +106,7 @@ export function vertexValue(s, pid, v, prod = production(s, pid)) {
   const kinds = new Set();
   for (const h of V.hexes) {
     const hx = s.board.hexes[h];
-    if (!hx.res || !hx.num) continue;
+    if (hx.fog || !hx.res || !hx.num) continue;
     let w = hx.res === 'any' ? 1.55 : P.w[hx.res];
     if (hx.res !== 'any' && !prod[hx.res]) w *= 1.3; // new resource type is worth more
     if (h === s.robber) w *= 0.5;
@@ -194,11 +195,19 @@ export function shipTarget(s, pid) {
   let best = null, bs = 0;
   while (queue.length) {
     const { v, d, first } = queue.shift();
-    if (d > 0 && G.vertexFreeForSettlement(s, v)) {
-      const sc = jit(s, vertexValue(s, pid, v, prod)) / d;
-      if (sc > bs) { bs = sc; best = first; }
+    if (d > 0) {
+      if (G.vertexFreeForSettlement(s, v)) {
+        const sc = jit(s, vertexValue(s, pid, v, prod)) / d;
+        if (sc > bs) { bs = sc; best = first; }
+      }
+      // Exploring unrevealed fog hexes is exciting and yields free discovery resources + Oasis chance!
+      const fogAdj = V[v].hexes.filter(hid => s.board.hexes[hid].fog).length;
+      if (fogAdj > 0) {
+        const sc = jit(s, 7.2 + fogAdj * 1.6) / d;
+        if (sc > bs) { bs = sc; best = first; }
+      }
     }
-    if (d >= 8) continue;
+    if (d >= 5) continue;
     const o = s.vOwner[v];
     if (o && o.p !== pid) continue;
     for (const e of V[v].edges) {
@@ -364,7 +373,7 @@ export function chooseAction(s, pid) {
 export function chooseRobber(s, pid) {
   let best = null, bs = -Infinity;
   for (const h of s.board.hexes) {
-    if (h.id === s.robber || h.terrain === 'sea') continue;
+    if (h.id === s.robber || h.terrain === 'sea' || h.fog) continue;
     let sc = 0;
     for (const v of h.verts) {
       const o = s.vOwner[v];
