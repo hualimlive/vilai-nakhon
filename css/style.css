@@ -271,28 +271,81 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   box-shadow: 0 3px 8px rgba(0, 0, 0, .35); min-height: 3rem;
 }
 
-/* ---------- portrait (phone held upright): players on top, board, storehouse + buttons below ---------- */
+/* ---------- portrait (phone held upright): compact 4-col scoreboard on top, big board, clean dock below ---------- */
 @media (orientation: portrait) {
-  html { font-size: calc(var(--ts) * clamp(13px, min(1.1vh + 5px, 3.7vw), 21px)); }
+  html { font-size: calc(var(--ts) * clamp(12.5px, min(1.05vh + 4.5px, 3.55vw), 19px)); }
   #app { flex-direction: column; }
-  #left { width: auto; padding: .3rem .3rem 0; }
-  #players { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; flex: none; }
-  .pcard { padding: .2rem .45rem; border-left-width: .4rem; }
-  .pcard.active { transform: scale(1.02); }
-  .pcard .avi { width: 2rem; height: 2rem; }
-  .pcard .sub { font-size: .9rem; gap: .35rem; }
-  #banner { white-space: normal; text-align: center; width: max-content; max-width: 96%; border-radius: 1rem; }
-  #right { width: auto; padding: 0 .3rem .3rem; }
-  #store { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .2rem; padding: .25rem; }
-  .slot { gap: 0; padding: .1rem 0; }
-  .slot .e, .slot .n { font-size: 1.25rem; }
-  .slot .n { min-width: .9em; }
-  #actions { grid-template-columns: repeat(3, 1fr) .85fr; grid-template-rows: 3.6rem 3.6rem; flex: none; }
-  #btnMain { grid-column: span 3; }
-  #mini { grid-column: 4; grid-row: 1 / span 2; }
-  #pickbar { flex: none; display: grid; grid-template-columns: 1fr 1fr; min-height: 7.2rem; }
-  #pickbar span { grid-column: span 2; }
+
+  /* Compact 1-row 4-player scoreboard at top: gives ~100px more height to the 3D board */
+  #left { width: auto; padding: .28rem .3rem .18rem; }
+  #players { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .26rem; flex: none; }
+  .pcard {
+    padding: .22rem .28rem .2rem; border-left: none; border-top: .32rem solid var(--c);
+    border-radius: .65rem; gap: .08rem; text-align: center;
+  }
+  .pcard.light { border-left: none; border-top-color: #c9c9c9; }
+  .pcard.active { transform: translateY(1px); box-shadow: 0 0 0 2.5px #ffd34d, 0 3px 10px rgba(0, 0, 0, .45); }
+  .pcard .top { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .12rem .2rem; }
+  .pcard .av { font-size: 1.25rem; }
+  .pcard .avi { width: 1.7rem; height: 1.7rem; }
+  .pcard .vp { font-size: 1.12rem; min-width: 1.65rem; padding: 0 .25rem; border-radius: .45rem; justify-self: end; }
+  .pcard .nm { grid-column: 1 / -1; grid-row: 2; font-size: .86rem; text-align: center; line-height: 1.15; }
+  .pcard .sub { justify-content: center; font-size: .78rem; gap: .2rem; flex-wrap: nowrap; }
+  .pcard .sub .now, .pcard .sub .st-ext, .pcard .badge .blbl { display: none; }
+  .pcard .badge { padding: 0 .18rem; font-size: .74rem; }
+
+  /* Center board: sleeker banner, dice & floating buttons so they don't cover the island */
+  #banner {
+    top: .22rem; font-size: .9rem; padding: .22rem .7rem;
+    white-space: normal; text-align: center; width: max-content; max-width: 94%; border-radius: .9rem;
+  }
+  #boardBtns { left: .3rem; bottom: .28rem; gap: .28rem; }
+  #zoomReset, #guideBtn { font-size: .86rem; padding: .25rem .65rem; min-height: 2.35rem; }
+  #dice { right: .3rem; bottom: .28rem; gap: .25rem; }
+  .die { width: 2.05rem; height: 2.05rem; padding: .2rem; border-radius: .42rem; }
+  .die i { width: .38rem; height: .38rem; }
+  #diceSum { font-size: 1.35rem; min-width: 1.3rem; }
+
+  /* Bottom dock: crisp 6-col resource bar + ergonomic 2-row action grid */
+  #right {
+    width: auto; padding: .3rem .32rem .34rem; gap: .28rem;
+    background: rgba(8, 38, 62, .62); border-top: 1px solid rgba(255, 255, 255, .16);
+  }
+  #store { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .22rem; padding: .22rem; border-radius: .7rem; }
+  .slot { flex-direction: column; gap: 0; padding: .14rem .05rem; border-radius: .48rem; }
+  .slot .e { font-size: 1.25rem; line-height: 1.05; }
+  .slot .n { font-size: 1.05rem; line-height: 1.1; min-width: 0; }
+  #actions { grid-template-columns: 1fr 1fr 1fr .82fr; grid-template-rows: 3.15rem 3.35rem; gap: .28rem; flex: none; }
+  #mini { display: contents; }
+  #btnMain { grid-column: 1 / 4; grid-row: 1; font-size: 1.22rem; border-radius: .8rem; }
+  #btnMain .i { font-size: 1.45rem; }
+  #btnBuild { grid-column: 1; grid-row: 2; }
+  #btnTrade { grid-column: 2; grid-row: 2; }
+  #btnDev { grid-column: 3; grid-row: 2; }
+  #btnMenu, #btnUndo {
+    border: none; border-radius: .8rem; background: rgba(255, 250, 240, .92);
+    font-size: .82rem; font-weight: 800; line-height: 1.15; padding: .15rem;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, .2);
+  }
+  #btnMenu { grid-column: 4; grid-row: 1; }
+  #btnUndo { grid-column: 4; grid-row: 2; }
+  .big { font-size: .92rem; border-radius: .8rem; }
+  .big .i { font-size: 1.32rem; }
+
+  #pickbar { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; min-height: 6.75rem; padding: .45rem; }
+  #pickbar span { grid-column: span 2; font-size: .95rem; }
+  #pickbar .btn { font-size: 1.1rem; padding: .45rem; }
+  .bubble { max-width: 13.5rem; font-size: .9rem; }
   .bubble::before { left: .8rem; top: -.45rem; border: .45rem solid transparent; border-bottom-color: #fff; border-top: 0; }
+
+  /* Mobile modal polish (trade, AI review, build, menu) */
+  #modal { padding: .28rem; }
+  #modal .card { padding: .6rem .72rem; max-height: 92dvh; border-radius: .95rem; }
+  .rv-hero { flex-direction: column; text-align: center; gap: .45rem; }
+  .rv-grade { width: 100%; height: auto; flex-direction: row; gap: .55rem; padding: .35rem .6rem; }
+  .rv-bar-lbl { width: 8rem; font-size: .86rem; }
+  .tcard .tmain { min-height: 3.7rem; padding: .32rem .18rem; font-size: .88rem; }
+  .tcard .tmain .e { font-size: 1.4rem; }
 }
 
 @keyframes pulse { 50% { transform: scale(1.2); background: #fff3b0; } }

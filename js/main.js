@@ -91,15 +91,22 @@ function renderPlayers() {
   $('#players').innerHTML = order.map(pid => {
     const p = S.players[pid];
     const vp = p.isBot ? G.publicVP(S, pid) : G.totalVP(S, pid);
-    const badges = (S.longestRoad === pid ? '<span class="badge">🛤️ ถนนยาวสุด +2</span>' : '')
-      + (S.largestArmy === pid ? '<span class="badge">🛡️ ทหารมากสุด +2</span>' : '');
+    const badges = (S.longestRoad === pid ? '<span class="badge" title="ถนนยาวสุด +2">🛤️<span class="blbl"> ถนนยาวสุด +2</span></span>' : '')
+      + (S.largestArmy === pid ? '<span class="badge" title="ทหารมากสุด +2">🛡️<span class="blbl"> ทหารมากสุด +2</span></span>' : '');
     const active = S.current === pid && S.phase !== 'over' ? 'active' : '';
-    return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" style="--c:${p.color}">
+    return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" data-pid="${pid}" style="--c:${p.color}">
       <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}</span><span class="vp">${vp}</span></div>
-      <div class="sub">${active ? '<span class="now">▶ ตานี้</span>' : ''}<span>📦${G.total(p.res)}</span><span>⭐${p.dev.length}</span><span>🛡️${p.knights}</span><span>🛤️${S.roadLens[pid]}</span>${badges}</div>
+      <div class="sub">${active ? '<span class="now">▶ ตานี้</span>' : ''}<span class="st-cards">📦${G.total(p.res)}</span><span class="st-ext">⭐${p.dev.length}</span><span class="st-ext">🛡️${p.knights}</span><span class="st-ext">🛤️${S.roadLens[pid]}</span>${badges}</div>
     </div>`;
   }).join('');
 }
+$('#players').addEventListener('click', e => {
+  const card = e.target.closest('.pcard[data-pid]');
+  if (!card || !S) return;
+  const pid = +card.dataset.pid, p = S.players[pid];
+  const vp = p.isBot ? G.publicVP(S, pid) : G.totalVP(S, pid);
+  flash(`${p.avatar} ${p.name}: ${vp} แต้ม · 📦${G.total(p.res)} · ⭐${p.dev.length} · 🛡️${p.knights} · 🛤️${S.roadLens[pid]}`);
+});
 function renderStore() {
   const p = S.players[0];
   $('#store').innerHTML = RESOURCES.map(r =>
