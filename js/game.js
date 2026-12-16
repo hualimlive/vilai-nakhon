@@ -24,6 +24,39 @@ for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) ALL36.push([a, b]);
 export const emptyRes = () => ({ wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 });
 export const total = r => RESOURCES.reduce((s, k) => s + (r[k] || 0), 0);
 
+export function createHistory() {
+  return {
+    setup: [],        // { pid, order, second, v, hexes, pips, port, bestPips, rank, roadEdge, roadGood }
+    events: [],       // { turn, pid, kind, ... }
+    vpSnap: [],       // { turn, vps: [vp0, vp1, vp2, vp3] }
+    mom: {
+      produced: emptyRes(),
+      expectedPips: 0,
+      actualDrops: 0,
+      robberBlocks: 0,
+      discards: 0,
+      discardCards: 0,
+      stolenFrom: 0,
+      stoleCount: 0,
+      bankTrades: 0,
+      portTrades: 0,
+      playerTrades: 0,
+      offersProposed: 0,
+      offersRejected: 0,
+      botOffersAccepted: 0,
+      botOffersDeclined: 0,
+      endedOver7: 0,
+      endedCouldBuild: 0,
+      devBought: 0,
+      devPlayed: 0,
+    },
+  };
+}
+export function ensureHistory(s) {
+  if (!s.history) s.history = createHistory();
+  return s.history;
+}
+
 export function newGame({ opponents, difficulty = 'normal', diceDeck = false }) {
   const board = generateBoard();
   const mk = (base, id, isBot) => ({
@@ -50,6 +83,7 @@ export function newGame({ opponents, difficulty = 'normal', diceDeck = false }) 
     longestRoad: null, largestArmy: null, roadLens: [0, 0, 0, 0],
     devPlayed: false, freeRoads: 0, botTradeTried: false, botBankTrades: 0,
     winner: null, settings: { difficulty, diceDeck },
+    history: createHistory(),
   };
 }
 

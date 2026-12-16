@@ -1,12 +1,12 @@
 // Offline support: network-first (so updates show up), falls back to cache when offline.
 // Everything the game needs is precached on install so it works fully offline.
-const CACHE = 'vilai-v6';
+const CACHE = 'vilai-v7';
 const MODELS = ['house', 'city', 'robber', 'sheep', 'pine', 'tree', 'rock', 'cactus', 'harbor'].map(n => `assets/toy/${n}.glb`);
 const AV = ['mom', 'papa', 'iw', 'base', 'bank', 'robber'].map(n => `icons/av/${n}.png`);
 const THREE_FILES = ['vendor/three/three.module.js', 'vendor/three/three.core.js',
   'vendor/three/addons/loaders/GLTFLoader.js', 'vendor/three/addons/environments/RoomEnvironment.js',
   'vendor/three/addons/geometries/RoundedBoxGeometry.js', 'vendor/three/addons/utils/BufferGeometryUtils.js', 'vendor/three/addons/utils/SkeletonUtils.js'];
-const FILES = ['./', 'index.html', 'css/style.css', 'js/main.js', 'js/game.js', 'js/board.js', 'js/ai.js',
+const FILES = ['./', 'index.html', 'css/style.css', 'js/main.js', 'js/game.js', 'js/board.js', 'js/ai.js', 'js/review.js',
   'js/render.js', 'js/render3d.js', 'js/audio.js', 'js/rng.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png', 'icons/apple-touch-icon.png',
   ...THREE_FILES, ...MODELS, ...AV];
 self.addEventListener('install', e => {

@@ -1,6 +1,7 @@
 // วิไลนคร — controller: turn flow, human input, bot turns, HUD, modals, save/load.
 import * as G from './game.js';
 import * as AI from './ai.js';
+import * as RV from './review.js';
 import { Renderer, RES_EMO as EMO } from './render.js';
 import { Renderer3D, webglAvailable } from './render3d.js';
 import { Sound } from './audio.js';
@@ -426,6 +427,7 @@ async function setupTurn() {
       banner(second ? 'วางบ้านหลังที่ 2 — ได้ของจากช่องรอบ ๆ ทันที' : 'วางบ้านหลังแรก — เลือกจุดที่ตัวเลขดี ๆ (6, 8, 5, 9)');
       v = await awaitPick('settlement', G.legalSettlements(S, pid), false, 'สร้างบ้าน');
     }
+    RV.recordSetupSettlement(S, pid, v, second);
     G.buildSettlement(S, pid, v, true);
     S.lastSetupVertex = v;
     snd.build();
@@ -445,8 +447,10 @@ async function setupTurn() {
     e = await awaitPick('road', G.legalRoads(S, pid), false, 'สร้างถนน');
   }
   G.buildRoad(S, pid, e, true);
+  RV.recordSetupRoad(S, pid, e);
   snd.build();
   G.advanceSetup(S);
+  if (S.phase === 'roll') RV.recordVpSnap(S);
   updateHUD();
   await sleep(300);
 }
@@ -473,7 +477,7 @@ function finishHumanTurn() {
 }
 function afterHumanAction() {
   updateHUD();
-  if (G.checkWin(S)) { finishHumanTurn(); return; }
+  if (G.checkWin(S)) { RV.recordVpSnap(S); finishHumanTurn(); return; }
   save();
 }
 
@@ -496,6 +500,7 @@ async function doRoll(pid) {
   } else {
     R.glowHexes(S.board.hexes.filter(h => h.num === sum).map(h => h.id));
     const gains = G.produce(S, sum);
+    RV.recordRollProduction(S, sum, gains);
     save();
     const blocked = S.board.hexes[S.robber].num === sum;
     const mine = G.emptyRes();
@@ -522,6 +527,10 @@ async function handleSeven(pid) {
     } else {
       const d = await discardModal(n);
       G.discard(S, 0, d);
+      const H = G.ensureHistory(S);
+      H.mom.discards++;
+      H.mom.discardCards += n;
+      RV.recordEvent(S, 0, 'discard', { n });
       updateHUD();
     }
   }
@@ -559,9 +568,13 @@ async function moveRobber(pid) {
   if (!r) return;
   const seen = pid === 0 || v === 0; // only reveal what was stolen to the people involved
   await fly(seen ? EMO[r] : '❔', posFor(v, r), posFor(pid, r));
-  if (v === 0) ev(`🦹 ${p.name} ขโมย ${EMO[r]} ${RN[r]} ของแม่ไป 1 ชิ้น`, true);
-  else if (pid === 0) ev(`แม่ได้ ${EMO[r]} ${RN[r]} จาก ${S.players[v].name}`);
-  else ev(`${p.name} ขโมยของ 1 ชิ้นจาก ${S.players[v].name}`);
+  if (v === 0) {
+    G.ensureHistory(S).mom.stolenFrom++;
+    ev(`🦹 ${p.name} ขโมย ${EMO[r]} ${RN[r]} ของแม่ไป 1 ชิ้น`, true);
+  } else if (pid === 0) {
+    G.ensureHistory(S).mom.stoleCount++;
+    ev(`แม่ได้ ${EMO[r]} ${RN[r]} จาก ${S.players[v].name}`);
+  } else ev(`${p.name} ขโมยของ 1 ชิ้นจาก ${S.players[v].name}`);
   updateHUD();
   if (pid === 0) pulse(`#slot-${r}`);
 }
@@ -569,6 +582,8 @@ async function moveRobber(pid) {
 async function playDev(pid, a) {
   const p = S.players[pid];
   if (!G.useDev(S, pid, a.card)) return false;
+  if (pid === 0) G.ensureHistory(S).mom.devPlayed++;
+  RV.recordEvent(S, pid, 'playDev', { card: a.card });
   const info = DEV[a.card];
   ev(`${p.name} ใช้ ${info.emo} ${info.name}`);
   if (p.isBot) bubble(pid, `${info.emo} ${info.name}!`);
@@ -631,8 +646,11 @@ async function botTurn(pid) {
     if (G.checkWin(S)) break;
   }
   if (S === game && S.phase !== 'over' && !G.checkWin(S)) {
+    RV.recordVpSnap(S);
     G.endTurn(S);
     await sleep(400);
+  } else if (S === game && S.phase === 'over') {
+    RV.recordVpSnap(S);
   }
   busy = false;
 }
@@ -704,6 +722,9 @@ async function botOffer(pid, a) {
       if (yes) bubble(o, AI.say(op.personality, 'accept'));
     } else {
       yes = await botOfferModal(pid, a);
+      const H = G.ensureHistory(S);
+      if (yes) H.mom.botOffersAccepted++;
+      else H.mom.botOffersDeclined++;
     }
     if (yes) {
       G.playerTrade(S, pid, o, a.give, a.get);
@@ -738,7 +759,15 @@ $('#btnMain').onclick = async () => {
     const can = [];
     if (G.canAfford(p, G.COST.city) && G.legalCities(S, 0).length && p.citiesLeft) can.push('🏰 เมือง');
     if (G.canAfford(p, G.COST.settlement) && G.legalSettlements(S, 0).length && p.settlementsLeft) can.push('🏠 บ้าน');
-    const end = () => { undoStack = []; G.endTurn(S); finishHumanTurn(); };
+    const end = () => {
+      const H = G.ensureHistory(S);
+      if (G.total(p.res) > 7) H.mom.endedOver7++;
+      if (can.length) H.mom.endedCouldBuild++;
+      RV.recordVpSnap(S);
+      undoStack = [];
+      G.endTurn(S);
+      finishHumanTurn();
+    };
     if (!can.length) { end(); return; }
     openModal(`<h2>แม่ยังสร้าง ${can.join(' หรือ ')} ได้อยู่นะ</h2><p>จะจบตาเลยไหม?</p>
       <div class="row end gap"><button class="btn big2" data-a="no">✖ ยังก่อน</button><button class="btn ok big2" data-a="yes">✔ จบตา</button></div>`,
@@ -796,6 +825,8 @@ async function humanBuild(k) {
   if (k === 'dev') {
     undoStack = [];
     const c = G.buyDev(S, 0);
+    G.ensureHistory(S).mom.devBought++;
+    RV.recordEvent(S, 0, 'dev', { card: c });
     snd.coin();
     updateHUD();
     pulse('#slot-dev');
@@ -814,6 +845,8 @@ async function humanBuild(k) {
   if (k === 'road') G.buildRoad(S, 0, id);
   else if (k === 'settlement') G.buildSettlement(S, 0, id);
   else G.buildCity(S, 0, id);
+  RV.recordEvent(S, 0, k, { id, vp: G.totalVP(S, 0) });
+  RV.recordVpSnap(S);
   snd.build();
   banner(k === 'road' ? 'สร้างถนนแล้ว 🛤️' : k === 'settlement' ? 'สร้างบ้านแล้ว 🏠' : 'อัปเกรดเป็นเมืองแล้ว 🏰');
   afterHumanAction();
@@ -821,43 +854,131 @@ async function humanBuild(k) {
 
 $('#btnTrade').onclick = () => {
   if (!myTurn() || S.phase !== 'main') return;
-  let tab = 'bank', give = null, get = null, results = null, done = '';
+  const initRates = G.tradeRates(S, 0);
+  const tradableNow = () => {
+    const p = S.players[0], rates = G.tradeRates(S, 0);
+    return RESOURCES.filter(r => p.res[r] >= rates[r]);
+  };
+  let tab = tradableNow().length ? 'bank' : 'p';
+  let give = tradableNow().length === 1 ? tradableNow()[0] : null;
+  let get = null, results = null, done = '';
   const offer = { give: G.emptyRes(), get: G.emptyRes() };
   const any = { give: 0, get: 0 };  // "อะไรก็ได้": the bot chooses the item
-  const anyStep = (side, v, max) => `<div class="stepper any"><button data-a="minus" data-r="any" data-side="${side}" ${v <= 0 ? 'disabled' : ''}>−</button>`
-    + `<span class="e">${side === 'give' ? '🎁' : '❓'}</span><b>${v}</b><button data-a="plus" data-r="any" data-side="${side}" ${v >= max ? 'disabled' : ''}>+</button><small>อะไรก็ได้</small></div>`;
+
+  const quickGoals = () => {
+    const p = S.players[0];
+    const list = [
+      { k: 'city', emo: '🏰', name: 'เมือง', cost: G.COST.city, ok: p.citiesLeft > 0 && G.legalCities(S, 0).length > 0 },
+      { k: 'settlement', emo: '🏠', name: 'บ้าน', cost: G.COST.settlement, ok: p.settlementsLeft > 0 && G.legalSettlements(S, 0).length > 0 },
+      { k: 'road', emo: '🛤️', name: 'ถนน', cost: G.COST.road, ok: p.roadsLeft > 0 && G.legalRoads(S, 0).length > 0 },
+      { k: 'dev', emo: '⭐', name: 'ของพิเศษ', cost: G.COST.dev, ok: S.devDeck.length > 0 },
+    ];
+    return list.filter(g => g.ok).map(g => ({ ...g, miss: G.missing(p, g.cost) }))
+      .filter(g => g.miss.n >= 1 && g.miss.n <= 2);
+  };
+
+  const applyQuickGoal = key => {
+    const p = S.players[0], rates = G.tradeRates(S, 0);
+    const goal = quickGoals().find(g => g.k === key);
+    if (!goal) return;
+    const missKeys = Object.keys(goal.miss.m);
+    if (tab === 'bank') {
+      get = missKeys.find(r => S.bank[r] > 0) || missKeys[0];
+      // Pick the resource with the most spare above what this goal needs.
+      const cands = RESOURCES.filter(r => r !== get && p.res[r] >= rates[r])
+        .sort((a, b) => (p.res[b] - (goal.cost[b] || 0) - rates[b]) - (p.res[a] - (goal.cost[a] || 0) - rates[a]));
+      if (cands.length) give = cands[0];
+    } else {
+      Object.assign(offer.give, G.emptyRes());
+      Object.assign(offer.get, G.emptyRes());
+      any.give = 0; any.get = 0; results = null;
+      for (const [r, n] of Object.entries(goal.miss.m)) offer.get[r] = n;
+      // Auto-pick surplus resource(s) to offer in return.
+      let needGive = goal.miss.n;
+      const spares = RESOURCES.filter(r => !goal.miss.m[r] && p.res[r] > (goal.cost[r] || 0))
+        .sort((a, b) => (p.res[b] - (goal.cost[b] || 0)) - (p.res[a] - (goal.cost[a] || 0)));
+      for (const r of spares) {
+        if (needGive <= 0) break;
+        const take = Math.min(needGive, p.res[r] - (goal.cost[r] || 0));
+        if (take > 0) { offer.give[r] = take; needGive -= take; }
+      }
+    }
+  };
+
+  const tapCard = (side, r, v, { max, note = '' }) => {
+    const off = v >= max;
+    return `<div class="tcard ${v ? 'sel' : ''} ${max === 0 ? 'empty' : ''}">
+      <button class="tmain" data-a="tap" data-side="${side}" data-r="${r}" ${off ? 'disabled' : ''}>
+        <span class="e">${EMO[r]}</span><span class="nm">${RN[r]}</span>
+        ${note ? `<small>${note}</small>` : ''}
+      </button>
+      ${v ? `<span class="tbadge">×${v}</span><button class="tsub" data-a="minus" data-side="${side}" data-r="${r}" aria-label="ลด">−</button>` : ''}
+    </div>`;
+  };
+  const anyCard = (side, v) => `<div class="tcard any ${v ? 'sel' : ''}">
+    <button class="tmain" data-a="tap" data-side="${side}" data-r="any" ${v >= 3 ? 'disabled' : ''}>
+      <span class="e">${side === 'give' ? '🎁' : '❓'}</span><span class="nm">อะไรก็ได้</span><small>${side === 'give' ? 'ให้เขาเลือก' : 'ขออะไรก็ได้'}</small>
+    </button>
+    ${v ? `<span class="tbadge">×${v}</span><button class="tsub" data-a="minus" data-side="${side}" data-r="any" aria-label="ลด">−</button>` : ''}
+  </div>`;
+
   const render = () => {
     const p = S.players[0];
     const rates = G.tradeRates(S, 0);
+    const bankCount = tradableNow().length;
+    const goals = quickGoals();
     let h = `<div class="row"><h2 style="margin:0;flex:1">🤝 แลกของ</h2><button class="btn" data-a="close">✖ ปิด</button></div>
-      <div class="row"><button class="opt ${tab === 'bank' ? 'sel' : ''}" data-a="tab" data-t="bank">🏦 ธนาคาร / ท่าเรือ</button>
-      <button class="opt ${tab === 'p' ? 'sel' : ''}" data-a="tab" data-t="p">👥 แลกกับคนอื่น</button></div>`;
+      <div class="row">
+        <button class="opt ${tab === 'bank' ? 'sel' : ''}" data-a="tab" data-t="bank">🏦 ธนาคาร / ท่าเรือ${bankCount ? ' <span class="tflag">แลกได้</span>' : ''}</button>
+        <button class="opt ${tab === 'p' ? 'sel' : ''}" data-a="tab" data-t="p">👥 แลกกับคนอื่น</button>
+      </div>`;
+    if (goals.length) {
+      h += `<div class="qbar"><span class="qlbl">⚡ ทางลัด (จัดของให้):</span>${goals.map(g =>
+        `<button class="qchip" data-a="qgoal" data-k="${g.k}">${g.emo} ${g.name} <small>ขาด ${resStr(g.miss.m)}</small></button>`).join('')}</div>`;
+    }
     if (tab === 'bank') {
-      h += `<div class="lbl">1. เลือกของที่แม่จะให้</div><div class="row">${RESOURCES.map(r =>
-        `<button class="opt ${give === r ? 'sel' : ''}" data-a="give" data-r="${r}" ${p.res[r] < rates[r] ? 'disabled' : ''}>${EMO[r]} ให้ ${rates[r]} ได้ 1<br><small>มี ${p.res[r]}${p.res[r] < rates[r] ? ` (ต้องมี ${rates[r]})` : ''}</small></button>`).join('')}</div>
-        <div class="lbl">2. เลือกของที่แม่อยากได้</div><div class="row">${RESOURCES.map(r =>
-        `<button class="opt ${get === r ? 'sel' : ''}" data-a="get" data-r="${r}" ${r === give || S.bank[r] < 1 ? 'disabled' : ''}>${EMO[r]}<br><small>${RN[r]}</small></button>`).join('')}</div>
-        <div class="row end"><button class="btn ok big2" data-a="bankgo" ${give && get && give !== get && p.res[give] >= rates[give] ? '' : 'disabled'}>
-        แลก ${give ? EMO[give].repeat(rates[give]) : '…'} → ${get ? EMO[get] : '…'}</button></div>
+      if (!bankCount) {
+        h += `<p class="done" style="background:#fff3cd;color:#6b4d00">ตอนนี้ของแต่ละชนิดยังไม่พอแลกธนาคาร (ต้องมีตามเรต 2–4 ชิ้น) — ลองสลับไป <b>👥 แลกกับคนอื่น</b> ได้เลย</p>`;
+      }
+      h += `<div class="lbl">1. แตะของที่แม่จะให้</div><div class="tgrid">${RESOURCES.map(r => {
+        const can = p.res[r] >= rates[r];
+        const portTag = rates[r] < 4 ? ` ⚓${rates[r]}:1` : ` ${rates[r]}:1`;
+        return `<button class="opt ${give === r ? 'sel' : ''}" data-a="give" data-r="${r}" ${can ? '' : 'disabled'}>
+          <span style="font-size:1.45rem">${EMO[r]}</span> ${RN[r]}<br><small>${portTag} · มี ${p.res[r]}</small></button>`;
+      }).join('')}</div>
+        <div class="lbl">2. แตะของที่แม่อยากได้ (ได้ 1 ชิ้น)</div><div class="tgrid">${RESOURCES.map(r =>
+        `<button class="opt ${get === r ? 'sel' : ''}" data-a="get" data-r="${r}" ${r === give || S.bank[r] < 1 ? 'disabled' : ''}>
+          <span style="font-size:1.45rem">${EMO[r]}</span> ${RN[r]}<br><small>มี ${p.res[r]}</small></button>`).join('')}</div>
+        <div class="row end" style="margin-top:.5rem"><button class="btn ok big2" data-a="bankgo" ${give && get && give !== get && p.res[give] >= rates[give] ? '' : 'disabled'}>
+        ✔ แลก ${give ? EMO[give].repeat(rates[give]) : '…'} → ${get ? EMO[get] : '…'}</button></div>
         ${done ? `<p class="done">${done}</p>` : ''}`;
     } else {
-      const okOffer = G.total(offer.give) + any.give > 0 && G.total(offer.get) + any.get > 0 && RESOURCES.every(r => !(offer.give[r] && offer.get[r]));
-      h += `<div class="lbl">แม่ให้</div><div class="row">${RESOURCES.map(r => stepper(r, offer.give[r], { max: p.res[r], note: `มี ${p.res[r]}` }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="give"')).join('')}
-          ${anyStep('give', any.give, any.get ? 0 : 3)}</div>
-        <div class="lbl">แม่ขอ</div><div class="row">${RESOURCES.map(r => stepper(r, offer.get[r], { max: 5 }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="get"')).join('')}
-          ${anyStep('get', any.get, any.give ? 0 : 3)}</div>
-        ${any.give || any.get ? `<p><small>${any.give ? `🎁 ให้อะไรก็ได้ ${any.give} ชิ้น = ให้คู่แข่งเลือกเองว่าอยากได้อะไรจากของที่แม่มี` : `❓ ขออะไรก็ได้ ${any.get} ชิ้น = ให้คู่แข่งเลือกเองว่าจะให้อะไร`}</small></p>` : ''}
+      const giveTot = G.total(offer.give) + any.give;
+      const getTot = G.total(offer.get) + any.get;
+      const okOffer = giveTot > 0 && getTot > 0 && RESOURCES.every(r => !(offer.give[r] && offer.get[r]));
+      const giveTxt = [resStr(offer.give), any.give ? `🎁×${any.give}` : ''].filter(Boolean).join(' ') || 'ยังไม่เลือก';
+      const getTxt = [resStr(offer.get), any.get ? `❓×${any.get}` : ''].filter(Boolean).join(' ') || 'ยังไม่เลือก';
+      h += `<div class="lbl">1. แม่ให้ <small style="font-weight:600;color:#6b5a42">(แตะที่รูปเพื่อเพิ่ม)</small></div>
+        <div class="tgrid">${RESOURCES.map(r => tapCard('give', r, offer.give[r], { max: p.res[r], note: `มี ${p.res[r]}` })).join('')}${anyCard('give', any.give)}</div>
+        <div class="lbl">2. แม่ขอ <small style="font-weight:600;color:#6b5a42">(แตะที่รูปเพื่อเพิ่ม)</small></div>
+        <div class="tgrid">${RESOURCES.map(r => tapCard('get', r, offer.get[r], { max: 5, note: `มี ${p.res[r]}` })).join('')}${anyCard('get', any.get)}</div>
+        <div class="tsum">
+          <div class="tsum-txt">ให้ <b>${giveTxt}</b> ⇄ ขอ <b>${getTxt}</b></div>
+          ${giveTot || getTot ? '<button class="btn" data-a="clear" style="min-height:2.4rem;padding:.2rem .7rem">🔄 ล้าง</button>' : ''}
+        </div>
         <div class="row end"><button class="btn ok big2" data-a="propose" ${okOffer ? '' : 'disabled'}>📣 เสนอให้ทุกคน</button></div>`;
       if (results) {
-        h += results.map(x => {
+        h += `<div class="tres">${results.map(x => {
           const b = S.players[x.pid];
           let btn = '';
-          if (x.ok) btn = `<button class="btn ok" data-a="deal" data-p="${x.pid}">แลกกับ${b.name}: แม่ให้ ${resStr(x.botGets)} · แม่ได้ ${resStr(x.botGives)}</button>`;
-          else if (x.counter) btn = `<button class="btn warn" data-a="counter" data-p="${x.pid}">${b.name}ขอเปลี่ยน: แม่ให้ ${resStr(x.counter.botGets)} · แม่ได้ ${resStr(x.counter.botGives)} — ตกลง</button>`;
-          return `<div class="row"><span style="font-size:1.4rem">${b.avatar}</span><b>${b.name}:</b> “${x.line}” ${btn}</div>`;
-        }).join('');
-        if (!results.some(x => x.ok || x.counter)) h += '<p class="done">ไม่มีใครรับ ลองขอให้น้อยลง หรือแลกกับธนาคาร</p>';
-        h += '<div class="row end"><button class="btn" data-a="close">✖ ปิด</button></div>';
+          if (x.ok) btn = `<button class="btn ok" data-a="deal" data-p="${x.pid}">✔ ตกลงแลกกับ${b.name}<br><small>ให้ ${resStr(x.botGets)} → ได้ ${resStr(x.botGives)}</small></button>`;
+          else if (x.counter) btn = `<button class="btn warn" data-a="counter" data-p="${x.pid}">🔄 ยอมข้อเสนอ${b.name}<br><small>ให้ ${resStr(x.counter.botGets)} → ได้ ${resStr(x.counter.botGives)}</small></button>`;
+          return `<div class="tresp ${x.ok ? 'ok' : x.counter ? 'cnt' : ''}">
+            <div class="tresp-top">${avImg(avKey(b), b.avatar)}<div><b>${b.name}</b> <small>(📦 ${G.total(b.res)} ชิ้น)</small><br>“${x.line}”</div></div>
+            ${btn}
+          </div>`;
+        }).join('')}</div>`;
+        if (!results.some(x => x.ok || x.counter)) h += '<p class="done" style="background:#fff3cd;color:#6b4d00">ไม่มีใครรับ ลองเปลี่ยนของที่ให้ หรือสลับไปแลกธนาคาร</p>';
       }
     }
     return h;
@@ -866,28 +987,55 @@ $('#btnTrade').onclick = () => {
   const handler = async (act, d) => {
     const p = S.players[0];
     if (act === 'close') { closeModal(); return; }
-    if (act === 'tab') { tab = d.t; results = null; }
+    if (act === 'tab') {
+      tab = d.t; results = null;
+      if (tab === 'bank' && !give && tradableNow().length === 1) give = tradableNow()[0];
+    }
     if (act !== 'bankgo') done = '';
+    if (act === 'qgoal') applyQuickGoal(d.k);
     if (act === 'give') { give = d.r; if (get === give) get = null; }
     if (act === 'get') get = d.r;
+    if (act === 'clear') {
+      Object.assign(offer.give, G.emptyRes());
+      Object.assign(offer.get, G.emptyRes());
+      any.give = 0; any.get = 0; results = null;
+    }
     if (act === 'bankgo') {
       pushUndo('แลกกับธนาคาร');
       const rate = G.tradeRates(S, 0)[give];
       if (G.bankTrade(S, 0, give, get)) {
+        const H = G.ensureHistory(S);
+        H.mom.bankTrades++;
+        if (rate < 4) H.mom.portTrades++;
+        RV.recordEvent(S, 0, 'bankTrade', { give, get, rate });
         done = `✔ แลกแล้ว: ให้ ${EMO[give].repeat(rate)} ได้ ${EMO[get]} 1 ชิ้น`;
         snd.coin();
         updateHUD();
         pulse(`#slot-${get}`);
-        if (p.res[give] < G.tradeRates(S, 0)[give]) give = null;
+        if (p.res[give] < G.tradeRates(S, 0)[give]) give = tradableNow().length === 1 ? tradableNow()[0] : null;
         save();
       } else undoStack.pop();
     }
-    if (act === 'plus' || act === 'minus') {
-      if (d.r === 'any') any[d.side] = Math.max(0, any[d.side] + (act === 'plus' ? 1 : -1));
-      else offer[d.side][d.r] = Math.max(0, offer[d.side][d.r] + (act === 'plus' ? 1 : -1));
+    if (act === 'tap') {
+      const other = d.side === 'give' ? 'get' : 'give';
+      if (d.r === 'any') {
+        any[other] = 0;
+        any[d.side] = Math.min(3, any[d.side] + 1);
+      } else {
+        offer[other][d.r] = 0;
+        const max = d.side === 'give' ? p.res[d.r] : 5;
+        offer[d.side][d.r] = Math.min(max, offer[d.side][d.r] + 1);
+      }
+      results = null;
+    }
+    if (act === 'minus') {
+      if (d.r === 'any') any[d.side] = Math.max(0, any[d.side] - 1);
+      else offer[d.side][d.r] = Math.max(0, offer[d.side][d.r] - 1);
       results = null;
     }
     if (act === 'propose') {
+      const H = G.ensureHistory(S);
+      H.mom.offersProposed++;
       results = S.players.filter(b => b.isBot).map(b => {
         const ev = any.give || any.get
           ? AI.anyOffer(S, b.id, 0, offer.give, offer.get, any.give ? 'give' : 'get', any.give || any.get)
@@ -895,6 +1043,7 @@ $('#btnTrade').onclick = () => {
         const key = ev.ok ? 'accept' : ev.reason === 'value' ? 'decline' : ev.reason; // counter / leader / none
         return { pid: b.id, ok: ev.ok, counter: ev.counter, botGets: ev.botGets || offer.give, botGives: ev.botGives || offer.get, line: AI.say(b.personality, key) };
       });
+      if (!results.some(x => x.ok || x.counter)) H.mom.offersRejected++;
     }
     if (act === 'deal' || act === 'counter') {
       const bid = +d.p;
@@ -902,6 +1051,9 @@ $('#btnTrade').onclick = () => {
       const giveH = act === 'deal' ? x.botGets : x.counter.botGets;
       const getH = act === 'deal' ? x.botGives : x.counter.botGives;
       if (!G.playerTrade(S, 0, bid, giveH, getH)) return;
+      const H = G.ensureHistory(S);
+      H.mom.playerTrades++;
+      RV.recordEvent(S, 0, 'playerTrade', { with: bid });
       undoStack = [];
       eventLog.push(`แม่ให้ ${resStr(giveH)} แลก ${resStr(getH)} กับ ${S.players[bid].name}`);
       closeModal();
@@ -1051,9 +1203,18 @@ function openLog() {
     ${eventLog.slice().reverse().map((t, i) => `<p class="res-line${i ? '' : ' done'}">• ${t}</p>`).join('')}`, () => closeModal());
 }
 
+function openReview() {
+  if (!S) return;
+  openModal(RV.renderReviewHTML(S), act => {
+    if (act === 'close') closeModal();
+    if (act === 'backOver') showGameOver();
+    if (act === 'again') showStart(true);
+  });
+}
+
 function openMenu() {
   const render = () => `<div class="row"><h2 style="margin:0;flex:1">⚙️ เมนู</h2><button class="btn" data-a="close">✖ ปิด</button></div>
-    ${S && eventLog.length ? '<div class="row"><button class="btn big2" data-a="log">📜 เกิดอะไรขึ้นบ้าง</button></div>' : ''}
+    ${S ? `<div class="row">${eventLog.length ? '<button class="btn" data-a="log">📜 เกิดอะไรขึ้นบ้าง</button>' : ''}<button class="btn ok" data-a="review">🤖 AI วิเคราะห์เกม</button></div>` : ''}
     <div class="lbl">ขนาดตัวหนังสือ</div><div class="row">
       ${[[1, 'ก เล็ก'], [1.1, 'ก กลาง'], [1.22, 'ก ใหญ่']].map(([v, t]) => `<button class="opt ${settings.ts === v ? 'sel' : ''}" data-a="ts" data-v="${v}" style="font-size:${(v / settings.ts).toFixed(3)}rem">${t}</button>`).join('')}</div>
     <div class="lbl">เสียง</div><div class="row">
@@ -1083,6 +1244,7 @@ function openMenu() {
     }
     if (act === 'stats') { openStats(); return; }
     if (act === 'log') { openLog(); return; }
+    if (act === 'review') { openReview(); return; }
     if (act === 'new') { showStart(true); return; }
     saveSettings();
     snd.ensure();
@@ -1175,8 +1337,10 @@ function showGameOver() {
       const hid = G.hiddenVP(S, p.id);
       return `<div class="row res-line"><b>${i + 1}.</b> ${p.avatar} ${p.name} — <b>${G.totalVP(S, p.id)} แต้ม</b>${hid ? ` <small>(มี 🏛️ อนุสาวรีย์ซ่อนไว้ ${hid})</small>` : ''}</div>`;
     }).join('')}
-    <div class="row end"><button class="btn" data-a="board">🗺️ ดูกระดาน</button><button class="btn" data-a="stats">📊 สถิติลูกเต๋า</button><button class="btn ok big2" data-a="again">🔄 เล่นอีกครั้ง</button></div>`,
+    <div class="row" style="justify-content:center;margin:.55rem 0"><button class="btn ok big2" data-a="review" style="width:100%">🤖 ให้ AI รีวิวการเล่นของแม่</button></div>
+    <div class="row end"><button class="btn" data-a="board">🗺️ ดูกระดาน</button><button class="btn" data-a="stats">📊 สถิติลูกเต๋า</button><button class="btn warn" data-a="again">🔄 เล่นอีกครั้ง</button></div>`,
   act => {
+    if (act === 'review') openReview();
     if (act === 'board') { closeModal(); banner('จบเกมแล้ว — เล่นใหม่ได้ที่ ⚙️ เมนู → 🆕 เกมใหม่'); }
     if (act === 'stats') openStats();
     if (act === 'again') showStart(true);
