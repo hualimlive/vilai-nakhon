@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0e4a75">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="วิไลนคร">
+<title>วิไลนคร</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="left"><div id="players"></div></aside>
+  <main id="center">
+    <canvas id="board"></canvas>
+    <div id="banner"></div>
+    <div id="dice" class="hidden"><div class="die"></div><div class="die red"></div><span id="diceSum"></span></div>
+  </main>
+  <aside id="right">
+    <div id="store"></div>
+    <div id="pickbar" class="hidden">
+      <span id="picktext"></span>
+      <button id="pickOk" class="btn ok">✔ ยืนยัน</button>
+      <button id="pickCancel" class="btn">✖ ยกเลิก</button>
+    </div>
+    <div id="actions">
+      <button id="btnMain" class="big"></button>
+      <button id="btnBuild" class="big"><span class="i">🔨</span>สร้าง</button>
+      <button id="btnTrade" class="big"><span class="i">🤝</span>แลก</button>
+      <button id="btnDev" class="big"><span class="i">⭐</span>ของพิเศษ</button>
+      <div id="mini">
+        <button id="btnUndo">↩️ ย้อน</button>
+        <button id="btnMenu">⚙️ เมนู</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<div id="bubbles"></div>
+<div id="modal" class="hidden"><div class="card" id="modalCard"></div></div>
+<div id="rotate"><div>📱 ↻<br>กรุณาหมุนเครื่องเป็นแนวนอน</div></div>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
