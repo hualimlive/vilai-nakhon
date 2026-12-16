@@ -171,9 +171,12 @@ function bubble(pid, text, ms = 2800) {
   const el = document.createElement('div');
   el.className = 'bubble';
   el.textContent = text;
-  el.style.left = `${r.right + 10}px`;
-  el.style.top = `${r.top + 4}px`;
+  const tall = innerHeight > innerWidth;  // portrait: cards are on top, so the bubble goes below the card
+  el.style.left = `${tall ? r.left + 6 : r.right + 10}px`;
+  el.style.top = `${tall ? r.bottom + 8 : r.top + 4}px`;
   $('#bubbles').appendChild(el);
+  const over = el.getBoundingClientRect().right - (innerWidth - 6);
+  if (over > 0) el.style.left = `${parseFloat(el.style.left) - over}px`;
   setTimeout(() => el.remove(), ms * SPD[settings.speed]);
 }
 const FACES = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
@@ -221,10 +224,13 @@ function endPick(val) {
   updateButtons();
   if (m) m.res(val);
 }
-$('#board').addEventListener('pointerdown', e => {
+// Board input: a tap picks; one-finger drag pans (when zoomed); two-finger pinch or mouse wheel zooms.
+const touches = new Map();
+let gesture = null;  // { kind: 'tap' | 'pan' | 'pinch', x0, y0, d0, mx, my }
+const boardXY = e => { const rc = $('#board').getBoundingClientRect(); return [e.clientX - rc.left, e.clientY - rc.top]; };
+function boardTap(x, y) {
   if (!mode) return;
-  const rect = $('#board').getBoundingClientRect();
-  const c = R.pick(e.clientX - rect.left, e.clientY - rect.top, mode.type, mode.cands);
+  const c = R.pick(x, y, mode.type, mode.cands);
   if (c === null) return;
   snd.click();
   if (mode.sel === c) { endPick(c); return; } // second tap on the same spot confirms
@@ -232,7 +238,53 @@ $('#board').addEventListener('pointerdown', e => {
   R.setSelected(mode.type, c, S.players[S.current].color);
   $('#pickOk').disabled = false;
   $('#picktext').textContent = 'แตะซ้ำที่เดิม หรือกดยืนยัน';
+}
+function pinchInfo() {
+  const [a, b] = [...touches.values()];
+  return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
+}
+const canZoom = () => typeof R.zoomAt === 'function';
+function updateZoomBtn() { $('#zoomReset').classList.toggle('hidden', !(canZoom() && R.zoomed)); }
+$('#board').addEventListener('pointerdown', e => {
+  try { $('#board').setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
+  touches.set(e.pointerId, boardXY(e));
+  if (touches.size === 1) { const [x, y] = boardXY(e); gesture = { kind: 'tap', x0: x, y0: y, lx: x, ly: y }; }
+  else if (touches.size === 2 && canZoom()) { const p = pinchInfo(); gesture = { kind: 'pinch', d0: p.d, mx: p.mx, my: p.my }; }
+  else gesture = { kind: 'none' };
 });
+$('#board').addEventListener('pointermove', e => {
+  if (!touches.has(e.pointerId) || !gesture) return;
+  touches.set(e.pointerId, boardXY(e));
+  if (gesture.kind === 'pinch' && touches.size === 2) {
+    const p = pinchInfo();
+    R.panBy(gesture.mx, gesture.my, p.mx, p.my);
+    R.zoomAt(p.d / gesture.d0, p.mx, p.my);
+    Object.assign(gesture, { d0: p.d, mx: p.mx, my: p.my });
+    updateZoomBtn();
+    return;
+  }
+  if (touches.size !== 1) return;
+  const [x, y] = boardXY(e);
+  if (gesture.kind === 'tap' && Math.hypot(x - gesture.x0, y - gesture.y0) > 12) gesture.kind = canZoom() && R.zoomed ? 'pan' : 'none';
+  if (gesture.kind === 'pan') { R.panBy(gesture.lx, gesture.ly, x, y); gesture.lx = x; gesture.ly = y; }
+});
+const endTouch = e => {
+  if (!touches.has(e.pointerId)) return;
+  touches.delete(e.pointerId);
+  if (gesture && gesture.kind === 'tap' && e.type === 'pointerup' && touches.size === 0) boardTap(gesture.x0, gesture.y0);
+  if (touches.size === 0) gesture = null;
+  else if (gesture && gesture.kind === 'pinch') { const [x, y] = [...touches.values()][0]; gesture = { kind: 'pan', lx: x, ly: y }; }
+};
+$('#board').addEventListener('pointerup', endTouch);
+$('#board').addEventListener('pointercancel', endTouch);
+$('#board').addEventListener('wheel', e => {
+  if (!canZoom()) return;
+  e.preventDefault();
+  const [x, y] = boardXY(e);
+  R.zoomAt(Math.exp(-e.deltaY * 0.0015), x, y);
+  updateZoomBtn();
+}, { passive: false });
+$('#zoomReset').onclick = () => { snd.click(); R.resetView(); $('#zoomReset').classList.add('hidden'); };
 $('#pickOk').onclick = () => { if (mode && mode.sel !== null) endPick(mode.sel); };
 $('#pickCancel').onclick = () => { if (mode) endPick(null); };
 

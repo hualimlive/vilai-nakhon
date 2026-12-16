@@ -168,11 +168,34 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .bar .cnt { position: absolute; width: 100%; text-align: center; font-size: .8rem; font-weight: 800; }
 .bar label { position: absolute; bottom: -1.4rem; width: 100%; text-align: center; font-weight: 900; }
 
-#rotate {
-  display: none; position: fixed; inset: 0; z-index: 100; background: var(--bg); color: #fff;
-  font-size: 1.6rem; font-weight: 800; text-align: center; align-items: center; justify-content: center;
+#zoomReset {
+  position: absolute; left: .4rem; bottom: .4rem; z-index: 6; border: none; border-radius: 2rem;
+  background: rgba(255, 250, 240, .92); font-size: 1rem; font-weight: 800; padding: .35rem .8rem;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .35);
 }
-@media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+
+/* ---------- portrait (phone held upright): players on top, board, storehouse + buttons below ---------- */
+@media (orientation: portrait) {
+  html { font-size: calc(var(--ts) * clamp(13px, min(1.1vh + 5px, 3.7vw), 21px)); }
+  #app { flex-direction: column; }
+  #left { width: auto; padding: .3rem .3rem 0; }
+  #players { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; flex: none; }
+  .pcard { padding: .2rem .45rem; border-left-width: .4rem; }
+  .pcard.active { transform: scale(1.02); }
+  .pcard .avi { width: 2rem; height: 2rem; }
+  .pcard .sub { font-size: .8rem; gap: .35rem; }
+  #banner { white-space: normal; text-align: center; width: max-content; max-width: 96%; border-radius: 1rem; }
+  #right { width: auto; padding: 0 .3rem .3rem; }
+  #store { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .2rem; padding: .25rem; }
+  .slot { gap: 0; padding: .1rem 0; }
+  .slot .e, .slot .n { font-size: 1.25rem; }
+  .slot .n { min-width: .9em; }
+  #actions { grid-template-columns: repeat(4, 1fr); grid-template-rows: 3.3rem 3.6rem; flex: none; }
+  #btnMain { grid-column: span 4; }
+  #pickbar { flex: none; display: grid; grid-template-columns: 1fr 1fr; min-height: 7.2rem; }
+  #pickbar span { grid-column: span 2; }
+  .bubble::before { left: .8rem; top: -.45rem; border: .45rem solid transparent; border-bottom-color: #fff; border-top: 0; }
+}
 
 @keyframes pulse { 50% { transform: scale(1.2); background: #fff3b0; } }
 @keyframes shake { 0% { transform: rotate(-14deg); } 50% { transform: rotate(14deg) translateY(-3px); } 100% { transform: rotate(-14deg); } }

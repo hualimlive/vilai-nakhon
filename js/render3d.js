@@ -116,10 +116,10 @@ function vinylMat(color, tier, opts = {}) {
 }
 
 // ---------- procedural props ----------
-function wheatGeometry() {
+function wheatGeometry(n = 7, seed = 7) {
   const parts = [];
-  const r = rng(7);
-  for (let i = 0; i < 7; i++) {
+  const r = rng(seed);
+  for (let i = 0; i < n; i++) {
     const a = r() * Math.PI * 2, d = r() * 0.07;
     const hgt = 0.17 + r() * 0.07;
     const stalk = new THREE.CylinderGeometry(0.008, 0.01, hgt, 4).translate(Math.cos(a) * d, hgt / 2, Math.sin(a) * d);
@@ -127,6 +127,40 @@ function wheatGeometry() {
     parts.push(stalk, head);
   }
   return mergeGeometries(parts.map(g => g.toNonIndexed()));
+}
+
+/** A whole wheat field for one tile: bundles on a jittered grid, leaving the number token clear.
+ *  Bundles near the camera side are shorter so they never hide the token. */
+function wheatFieldGeometry(r, low) {
+  const bundle = wheatGeometry(5, 11);
+  const step = low ? 0.21 : 0.165, parts = [];
+  for (let row = -6; row <= 6; row++) for (let col = -6; col <= 6; col++) {
+    const x = (col + (row & 1) * 0.5) * step + (r() - 0.5) * step * 0.5;
+    const z = row * step * 0.866 + (r() - 0.5) * step * 0.5;
+    const d = Math.hypot(x, z);
+    // inside the hex top (pointy-top, inradius ~0.84 at size 0.97), outside the token
+    const t = ((Math.atan2(z, x) % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3);  // flat sides face multiples of 60deg
+    const hexR = 0.74 / Math.cos(Math.PI / 6 - Math.abs(t - Math.PI / 6));
+    if (d < 0.4 || d > hexR) continue;
+    const front = z > 0 && d < 0.62;
+    const sc = (front ? 1.05 : 1.35) + r() * 0.3;
+    parts.push(bundle.clone().scale(sc, sc * (0.9 + r() * 0.25), sc).rotateY(r() * 6.28).translate(x, 0, z));
+  }
+  return mergeGeometries(parts);
+}
+
+/** Vinyl material whose vertices sway with the wind (amount grows with height). */
+function windyMat(color, tier, uTime) {
+  const m = vinylMat(color, tier);
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTime = uTime;
+    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 wpW = modelMatrix * vec4(position, 1.0);
+      float sw = sin(uTime * 1.7 + wpW.x * 2.3 + wpW.z * 1.7) * 0.5 + sin(uTime * 2.9 + wpW.x * 5.0) * 0.25;
+      transformed.x += sw * 0.09 * position.y;
+      transformed.z += sw * 0.05 * position.y;`);
+  };
+  return m;
 }
 
 function brickGeometry() {
@@ -217,6 +251,8 @@ export class Renderer3D {
     this.mats = {};
     this.clock = new THREE.Clock();
     this.lastFrame = 0;
+    this.view = { zoom: 1, px: 0, pz: 0 };  // player zoom / pan on top of the fitted camera
+    this.viewAnim = null; this.lastInteract = 0;
     this.ready = this.loadModels();
     this.buildWater();
     this.r.setAnimationLoop(t => this.loop(t));
@@ -299,8 +335,9 @@ export class Renderer3D {
     const tileGeo = hexPrism(0.97, TOP, 0.07);
     const tokenGeo = new THREE.CylinderGeometry(0.3, 0.32, 0.06, 40);
     const tokenSide = new THREE.MeshStandardMaterial({ color: 0xe9d5a6, roughness: 0.5 });
-    const wheatGeo = wheatGeometry(), brickGeo = brickGeometry();
-    const wheatMat = vinylMat(0xf2b72c, tier), brickMat = vinylMat(0xd8643a, tier);
+    const brickGeo = brickGeometry();
+    this.windUni = this.windUni || { value: 0 };
+    const wheatMat = windyMat(0xf2b72c, tier, this.windUni), brickMat = vinylMat(0xd8643a, tier);
     const moundMat = vinylMat(0xc9744a, tier);
     for (const h of b.hexes) {
       const tg = new THREE.Group(); tg.position.set(h.x, 0, h.y);
@@ -329,15 +366,15 @@ export class Renderer3D {
           extra(this.model('pine'), -0.5, 0.42).scale.setScalar(0.55);
           break;
         case 'pasture':
-          for (let k = 0; k < 3; k++) { const o = put(this.model('sheep'), k, 0.58); o.userData.bob = r() * 6; this.sway.push(o); }
+          for (let k = 0; k < 3; k++) { const o = put(this.model('sheep'), k, 0.58); o.rotation.y = (r() - 0.5) * 1.4; o.userData.bob = r() * 6; this.sway.push(o); }  // face the camera-ish
           extra(this.model('tree'), 0.52, 0.4).scale.setScalar(0.6);
           break;
-        case 'fields':
-          for (let k = 0; k < 4; k++) for (let j = 0; j < 2; j++) {
-            const m = new THREE.Mesh(wheatGeo, wheatMat); m.castShadow = true;
-            put(m, k, 0.48 + j * 0.2, 0.05).scale.setScalar(1.5 + r() * 0.4); this.sway.push(m);
-          }
+        case 'fields': {
+          const m = new THREE.Mesh(wheatFieldGeometry(r, tier === 'low'), wheatMat);
+          m.position.y = TOP; m.castShadow = true;
+          tg.add(m);
           break;
+        }
         case 'hills':
           for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(brickGeo, brickMat); m.castShadow = true; put(m, k, 0.58).scale.setScalar(1.1 + r() * 0.4); }
           { const md = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), moundMat); md.castShadow = true; put(md, 3, 0.55).scale.set(1, 0.7, 1); }
@@ -396,7 +433,7 @@ export class Renderer3D {
     const cam = this.camera;
     cam.aspect = this.w / this.h; cam.updateProjectionMatrix();
     const elev = THREE.MathUtils.degToRad(57);
-    const topPx = 34;  // banner room
+    const topPx = this.h > this.w ? 62 : 34;  // banner room (it wraps to two lines in portrait)
     const yLim = 1 - (2 * topPx) / this.h;
     let dist = 18;
     for (let i = 0; i < 6; i++) {
@@ -421,10 +458,69 @@ export class Renderer3D {
     cam.updateMatrixWorld();
     this.hexPx = this.screen(new THREE.Vector3(SQ3, TOP, 0)).distanceTo(this.screen(new THREE.Vector3(0, TOP, 0))) / SQ3;
     this.camFinal = { pos: cam.position.clone(), quat: cam.quaternion.clone() };
+    this.applyView();
+  }
+
+  // ---------- player zoom / pan ----------
+  /** Move the camera from the fitted view: dolly in along the view axis and slide over the ground. */
+  applyView() {
+    if (!this.camFinal || this.intro) return;
+    const cam = this.camera, v = this.view;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camFinal.quat);
+    const dist = (this.camFinal.pos.y - TOP) / -fwd.y;
+    cam.position.copy(this.camFinal.pos).addScaledVector(fwd, dist * (1 - 1 / v.zoom));
+    cam.position.x += v.px; cam.position.z += v.pz;
+    cam.quaternion.copy(this.camFinal.quat);
+    cam.updateMatrixWorld();
+    this.hexPx = this.screen(new THREE.Vector3(SQ3, TOP, 0)).distanceTo(this.screen(new THREE.Vector3(0, TOP, 0))) / SQ3;
+  }
+  groundAt(sx, sy) {
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(sx / this.w * 2 - 1, 1 - sy / this.h * 2), this.camera);
+    return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -TOP), new THREE.Vector3());
+  }
+  clampView() {
+    const v = this.view, lim = 4.2 * (1 - 1 / v.zoom);
+    v.px = THREE.MathUtils.clamp(v.px, -lim, lim);
+    v.pz = THREE.MathUtils.clamp(v.pz, -lim, lim);
+  }
+  /** Zoom by factor f keeping the ground point under (sx, sy) still. */
+  skipIntro() { if (this.intro) { this.intro.t0 = -1e9; this.updateIntro(performance.now()); } }
+  zoomAt(f, sx, sy) {
+    this.skipIntro();
+    this.viewAnim = null; this.lastInteract = performance.now();
+    const before = this.groundAt(sx, sy);
+    this.view.zoom = THREE.MathUtils.clamp(this.view.zoom * f, 1, 3.2);
+    this.applyView();
+    const after = this.groundAt(sx, sy);
+    if (before && after) { this.view.px += before.x - after.x; this.view.pz += before.z - after.z; }
+    this.clampView(); this.applyView();
+  }
+  /** Drag the board: the ground point under (x0, y0) follows the finger to (x1, y1). */
+  panBy(x0, y0, x1, y1) {
+    this.skipIntro();
+    if (this.view.zoom <= 1.001) return;
+    this.viewAnim = null; this.lastInteract = performance.now();
+    const a = this.groundAt(x0, y0), b = this.groundAt(x1, y1);
+    if (!a || !b) return;
+    this.view.px += a.x - b.x; this.view.pz += a.z - b.z;
+    this.clampView(); this.applyView();
+  }
+  get zoomed() { return this.view.zoom > 1.01; }
+  resetView() { this.viewAnim = { t0: performance.now(), from: { ...this.view } }; }
+  updateViewAnim(now) {
+    const a = this.viewAnim;
+    if (!a) return;
+    const k = Math.min(1, (now - a.t0) / 350), e = 1 - (1 - k) ** 3;
+    this.view.zoom = THREE.MathUtils.lerp(a.from.zoom, 1, e);
+    this.view.px = THREE.MathUtils.lerp(a.from.px, 0, e);
+    this.view.pz = THREE.MathUtils.lerp(a.from.pz, 0, e);
+    this.applyView();
+    if (k >= 1) this.viewAnim = null;
   }
 
   /** Cinematic swoop: start low and to the side, glide up into the play view. */
-  startIntro() { this.intro = { t0: performance.now(), dur: 2600 }; }
+  startIntro() { this.view = { zoom: 1, px: 0, pz: 0 }; this.viewAnim = null; this.intro = { t0: performance.now(), dur: 2600 }; }
 
   updateIntro(now) {
     if (!this.intro || !this.camFinal) return;
@@ -710,11 +806,12 @@ export class Renderer3D {
   // ---------- frame ----------
   loop(t) {
     // Battery: full 60 fps only while something is moving; calm idle scenes (water, flags) run at ~30 fps.
-    const busy = this.anims.length || this.intro || this.hl || this.sel || this.glowUntil;
+    const busy = this.anims.length || this.intro || this.hl || this.sel || this.glowUntil || this.viewAnim || performance.now() - this.lastInteract < 400;
     if ((this.tier === 'low' || !busy) && t - this.lastFrame < 30) return;
     this.lastFrame = t;
     const now = performance.now(), sec = t / 1000;
     if (this.waterUni) this.waterUni.uTime.value = sec;
+    if (this.windUni) this.windUni.value = sec;
     if (this.foam) this.foam.material.opacity = 0.32 + 0.14 * Math.sin(sec * 1.4);
 
     // idle life
@@ -760,6 +857,7 @@ export class Renderer3D {
     if (this.glowUntil && this.glowUntil < now) { this.glowUntil = 0; this.buildFx(); }
 
     this.updateIntro(now);
+    this.updateViewAnim(now);
     if (this.w) this.r.render(this.scene, this.camera);
   }
 }
