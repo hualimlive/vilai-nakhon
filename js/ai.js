@@ -118,7 +118,7 @@ export function vertexValue(s, pid, v, prod = production(s, pid)) {
     else val += prod[V.port] >= 5 ? 2.5 : 0.4;
   }
   if (G.hasSea(s)) {
-    if (V.island === 1 && !s.players[pid].oasisBonus) val += 5.5;
+    if (V.island === 1 && !s.players[pid].oasisBonus) val += 8.5;
     else if (s.phase === 'setup' && V.edges.some(e => s.board.edges[e].canSea)) val += 0.9;
   }
   return val;
@@ -198,7 +198,7 @@ export function shipTarget(s, pid) {
       const sc = jit(s, vertexValue(s, pid, v, prod)) / d;
       if (sc > bs) { bs = sc; best = first; }
     }
-    if (d >= 4) continue;
+    if (d >= 8) continue;
     const o = s.vOwner[v];
     if (o && o.p !== pid) continue;
     for (const e of V[v].edges) {
@@ -223,7 +223,7 @@ function goalOptions(s, pid) {
   } else {
     if (G.hasSea(s) && (p.shipsLeft ?? 15) > 0 && p.settlementsLeft > 0) {
       const se = shipTarget(s, pid);
-      if (se !== null) opts.push({ type: 'ship', cost: G.COST.ship, w: P.goal.settlement * (p.oasisBonus ? 0.85 : 1.15), edge: se });
+      if (se !== null) opts.push({ type: 'ship', cost: G.COST.ship, w: P.goal.settlement * (p.oasisBonus ? 0.85 : 1.3), edge: se });
     }
     if (p.roadsLeft > 0 && p.settlementsLeft > 0) {
       const e = roadTarget(s, pid);

@@ -265,11 +265,12 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .rv-legs { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .25rem; font-size: .88rem; font-weight: 700; }
 .rv-leg { display: inline-flex; align-items: center; gap: .25rem; }
 .rv-leg i { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; }
-#zoomReset, #guideBtn {
+#zoomReset, #guideBtn, .zbtn {
   border: none; border-radius: 2rem;
   background: rgba(255, 250, 240, .92); font-size: 1rem; font-weight: 800; padding: .35rem .8rem;
   box-shadow: 0 3px 8px rgba(0, 0, 0, .35); min-height: 3rem;
 }
+.zbtn { min-width: 3rem; padding: .35rem .55rem; }
 
 /* ---------- portrait (phone held upright): compact 4-col scoreboard on top, big board, clean dock below ---------- */
 @media (orientation: portrait) {
@@ -300,7 +301,8 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
     white-space: normal; text-align: center; width: max-content; max-width: 94%; border-radius: .9rem;
   }
   #boardBtns { left: .3rem; bottom: .28rem; gap: .28rem; }
-  #zoomReset, #guideBtn { font-size: .86rem; padding: .25rem .65rem; min-height: 2.35rem; }
+  #zoomReset, #guideBtn, .zbtn { font-size: .86rem; padding: .25rem .65rem; min-height: 2.35rem; }
+  .zbtn { min-width: 2.35rem; padding: .25rem .4rem; }
   #dice { right: .3rem; bottom: .28rem; gap: .25rem; }
   .die { width: 2.05rem; height: 2.05rem; padding: .2rem; border-radius: .42rem; }
   .die i { width: .38rem; height: .38rem; }

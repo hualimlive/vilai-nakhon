@@ -93,7 +93,7 @@ function renderPlayers() {
     const vp = p.isBot ? G.publicVP(S, pid) : G.totalVP(S, pid);
     const badges = (S.longestRoad === pid ? '<span class="badge" title="ถนนยาวสุด +2">🛤️<span class="blbl"> ถนนยาวสุด +2</span></span>' : '')
       + (S.largestArmy === pid ? '<span class="badge" title="ทหารมากสุด +2">🛡️<span class="blbl"> ทหารมากสุด +2</span></span>' : '')
-      + (p.oasisBonus ? '<span class="badge" title="บุกเบิกเกาะโอเอซิส +1">🌴<span class="blbl"> โอเอซิส +1</span></span>' : '');
+      + (p.oasisBonus ? '<span class="badge" title="บุกเบิกเกาะโอเอซิส +2">🌴<span class="blbl"> โอเอซิส +2</span></span>' : '');
     const active = S.current === pid && S.phase !== 'over' ? 'active' : '';
     return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" data-pid="${pid}" style="--c:${p.color}">
       <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}</span><span class="vp">${vp}</span></div>
@@ -335,7 +335,12 @@ function pinchInfo() {
   return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
 }
 const canZoom = () => typeof R.zoomAt === 'function';
-function updateZoomBtn() { $('#zoomReset').classList.toggle('hidden', !(canZoom() && R.zoomed)); }
+function updateZoomBtn() {
+  const cz = canZoom();
+  $('#zoomOut').classList.toggle('hidden', !cz);
+  $('#zoomIn').classList.toggle('hidden', !cz);
+  $('#zoomReset').classList.toggle('hidden', !(cz && R.zoomed));
+}
 $('#board').addEventListener('pointerdown', e => {
   try { $('#board').setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
   touches.set(e.pointerId, boardXY(e));
@@ -375,6 +380,8 @@ $('#board').addEventListener('wheel', e => {
   R.zoomAt(Math.exp(-e.deltaY * 0.0015), x, y);
   updateZoomBtn();
 }, { passive: false });
+$('#zoomOut').onclick = () => { if (!canZoom()) return; snd.click(); R.zoomStep(0.82); updateZoomBtn(); };
+$('#zoomIn').onclick = () => { if (!canZoom()) return; snd.click(); R.zoomStep(1.22); updateZoomBtn(); };
 $('#zoomReset').onclick = () => { snd.click(); R.resetView(); $('#zoomReset').classList.add('hidden'); };
 $('#pickOk').onclick = () => { if (mode && mode.sel !== null) endPick(mode.sel); };
 $('#pickCancel').onclick = () => { if (mode) endPick(null); };
@@ -681,7 +688,7 @@ async function execBotAction(pid, a) {
     case 'settlement': {
       if (!G.canAfford(p, G.COST.settlement) || !G.legalSettlements(S, pid).includes(a.v)) return false;
       const disc = G.buildSettlement(S, pid, a.v); snd.build();
-      if (disc) { bubble(pid, '🌴 ถึงเกาะโอเอซิสแล้ว! +1 แต้ม!'); ev(`🌴 ${p.name} บุกเบิกเกาะโอเอซิสสำเร็จ! (+1 แต้ม)`); }
+      if (disc) { bubble(pid, '🌴 ถึงเกาะโอเอซิสแล้ว! +2 แต้ม!'); ev(`🌴 ${p.name} บุกเบิกเกาะโอเอซิสสำเร็จ! (+2 แต้ม)`); }
       else ev(`${p.name} สร้างบ้านใหม่ 🏠`);
       break;
     }
@@ -873,7 +880,7 @@ async function humanBuild(k) {
   RV.recordEvent(S, 0, k, { id, vp: G.totalVP(S, 0) });
   RV.recordVpSnap(S);
   snd.build();
-  if (discovered) { snd.win(); banner('🌴 แม่บุกเบิกเกาะโอเอซิสสำเร็จ! (+1 แต้มโบนัส)'); }
+  if (discovered) { snd.win(); banner('🌴 แม่บุกเบิกเกาะโอเอซิสสำเร็จ! (+2 แต้มโบนัส)'); }
   else banner(k === 'road' ? 'สร้างถนนแล้ว 🛤️' : k === 'ship' ? 'ต่อเรือออกทะเลแล้ว ⛵' : k === 'settlement' ? 'สร้างบ้านแล้ว 🏠' : 'อัปเกรดเป็นเมืองแล้ว 🏰');
   afterHumanAction();
 }
@@ -1474,6 +1481,7 @@ document.addEventListener('pointerdown', () => snd.ensure(), { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden && !busy) save(); });
 applySettings();
 R.resize();
+updateZoomBtn();
 showStart();
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

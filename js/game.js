@@ -428,7 +428,7 @@ export function publicVP(s, pid) {
   for (const o of s.vOwner) if (o && o.p === pid) vp += o.type === 'city' ? 2 : 1;
   if (s.longestRoad === pid) vp += 2;
   if (s.largestArmy === pid) vp += 2;
-  if (s.players[pid].oasisBonus) vp += 1;
+  if (s.players[pid].oasisBonus) vp += 2;
   return vp;
 }
 export function hiddenVP(s, pid) {

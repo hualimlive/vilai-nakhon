@@ -655,7 +655,8 @@ export class Renderer3D {
     return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -TOP), new THREE.Vector3());
   }
   clampView() {
-    const v = this.view, lim = 4.2 * (1 - 1 / v.zoom);
+    const v = this.view;
+    const lim = v.zoom > 1 ? 5.8 * (1 - 1 / v.zoom) : 1.8 * (1 - v.zoom);
     v.px = THREE.MathUtils.clamp(v.px, -lim, lim);
     v.pz = THREE.MathUtils.clamp(v.pz, -lim, lim);
   }
@@ -665,23 +666,24 @@ export class Renderer3D {
     this.skipIntro();
     this.viewAnim = null; this.lastInteract = performance.now();
     const before = this.groundAt(sx, sy);
-    this.view.zoom = THREE.MathUtils.clamp(this.view.zoom * f, 1, 3.2);
+    this.view.zoom = THREE.MathUtils.clamp(this.view.zoom * f, 0.55, 3.2);
     this.applyView();
     const after = this.groundAt(sx, sy);
     if (before && after) { this.view.px += before.x - after.x; this.view.pz += before.z - after.z; }
     this.clampView(); this.applyView();
   }
+  zoomStep(f) { this.zoomAt(f, this.w / 2, this.h / 2); }
   /** Drag the board: the ground point under (x0, y0) follows the finger to (x1, y1). */
   panBy(x0, y0, x1, y1) {
     this.skipIntro();
-    if (this.view.zoom <= 1.001) return;
+    if (Math.abs(this.view.zoom - 1) <= 0.01) return;
     this.viewAnim = null; this.lastInteract = performance.now();
     const a = this.groundAt(x0, y0), b = this.groundAt(x1, y1);
     if (!a || !b) return;
     this.view.px += a.x - b.x; this.view.pz += a.z - b.z;
     this.clampView(); this.applyView();
   }
-  get zoomed() { return this.view.zoom > 1.01; }
+  get zoomed() { return Math.abs(this.view.zoom - 1) > 0.02; }
   resetView() { this.viewAnim = { t0: performance.now(), from: { ...this.view } }; }
   updateViewAnim(now) {
     const a = this.viewAnim;

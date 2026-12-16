@@ -7,7 +7,7 @@ export const TERRAIN_RES = {
 };
 export const MAPS = {
   classic: { name: 'เกาะคลาสสิก', emo: '🏝️', desc: 'เกาะมาตรฐาน 19 ช่อง' },
-  oasis: { name: 'ล่องเรือหาโอเอซิส', emo: '⛵', desc: 'ต่อเรือข้ามทะเลไปเกาะโอเอซิส (+1 แต้มบุกเบิก + เลือกของฟรี!)' },
+  oasis: { name: 'ล่องเรือหาโอเอซิส', emo: '⛵', desc: 'ต่อเรือข้ามทะเลไกลไปเกาะโอเอซิส (+2 แต้มบุกเบิก + เลือกของฟรี!)' },
 };
 /** Number of ways to roll each sum with two dice ("pips"). */
 export const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1 };
@@ -27,10 +27,13 @@ export function generateBoard(mapType = 'classic') {
       [-3, 2], [-2, 2], [-1, 2],
     ];
     const seaCoords = [
+      // 3-hex-wide open sea (15 sea hexes): requires 5+ ships to reach Oasis Island!
       [2, -2], [1, -1], [1, 0], [0, 1], [0, 2],
+      [3, -2], [2, -1], [2, 0], [1, 1], [1, 2],
+      [4, -2], [3, -1], [3, 0], [2, 1], [2, 2],
     ];
     const oasisCoords = [
-      [2, -1], [2, 0], [1, 1],
+      [4, -1], [4, 0], [3, 1],
     ];
     // Plenty of wood & sheep on mainland so everyone can build ships!
     const mainTerr = shuffle([
