@@ -15,7 +15,7 @@ const TOP = 0.3;          // tile top height
 const SQ3 = Math.sqrt(3);
 
 const TERR = {
-  forest: 0x5cc25a, hills: 0xf09a62, pasture: 0xa8e46e, fields: 0xffd65c, mountains: 0xb8c3d1, desert: 0xf7e2a8,
+  forest: 0x5cc25a, hills: 0xf09a62, pasture: 0xa8e46e, fields: 0xffd65c, mountains: 0xb8c3d1, desert: 0xf7e2a8, oasis: 0xf5da8b,
 };
 // Target heights (world units) for loaded models.
 const MODEL_H = { house: 0.46, city: 1.0, robber: 0.66, sheep: 0.33, pine: 0.56, tree: 0.5, rock: 0.62, cactus: 0.42, harbor: 0.55 };
@@ -443,7 +443,8 @@ export class Renderer3D {
       tile.castShadow = tile.receiveShadow = true;
       tg.add(tile);
       if (h.num) {
-        const tok = new THREE.Mesh(tokenGeo, [tokenSide, new THREE.MeshStandardMaterial({ map: tokenTexture(h.num), roughness: 0.45 }), tokenSide]);
+        const sideMat = h.terrain === 'oasis' ? new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.3, metalness: 0.25 }) : tokenSide;
+        const tok = new THREE.Mesh(tokenGeo, [sideMat, new THREE.MeshStandardMaterial({ map: tokenTexture(h.num), roughness: 0.45 }), sideMat]);
         tok.position.y = TOP + 0.03; tok.rotation.y = Math.PI / 2;  // cap UV: texture up -> -z (away from camera)
         tok.castShadow = true; tok.receiveShadow = true;
         tg.add(tok);
@@ -509,6 +510,41 @@ export class Renderer3D {
           tg.add(this.instanced('rock', small));
           const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.15, 0.38, 0.8).filter(() => r() < 0.45), 0.03), this.stoneMat);
           pm.position.y = TOP; pm.castShadow = tier !== 'low'; tg.add(pm);
+          break;
+        }
+        case 'oasis': {
+          // Shimmering turquoise lagoon + sandy shallow rim + swaying tropical palm trees
+          const rim = new THREE.Mesh(new THREE.CircleGeometry(0.68, 32).rotateX(-Math.PI / 2),
+            new THREE.MeshStandardMaterial({ color: 0x8ef0f2, roughness: 0.25, metalness: 0.05 }));
+          rim.position.y = TOP + 0.005; tg.add(rim);
+          const pool = new THREE.Mesh(new THREE.CircleGeometry(0.58, 32).rotateX(-Math.PI / 2),
+            new THREE.MeshStandardMaterial({ color: 0x16b8cc, roughness: 0.12, metalness: 0.12 }));
+          pool.position.y = TOP + 0.01; tg.add(pool);
+          const trunkMat = vinylMat(0x9b6b3e, tier), frondMat = vinylMat(0x2fa84f, tier), grassMat = vinylMat(0x6ad45b, tier);
+          for (const [deg, rad, sc] of [[205, 0.62, 1.0], [275, 0.63, 1.12], [340, 0.61, 0.92]]) {
+            const a = THREE.MathUtils.degToRad(deg);
+            const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
+            const bank = new THREE.Mesh(new THREE.SphereGeometry(0.17 * sc, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), grassMat);
+            bank.scale.set(1.2, 0.28, 1.2); bank.position.set(px, TOP, pz); tg.add(bank);
+            const palm = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.028 * sc, 0.048 * sc, 0.46 * sc, 8), trunkMat);
+            trunk.position.y = 0.23 * sc; trunk.rotation.z = 0.12; trunk.castShadow = true;
+            palm.add(trunk);
+            for (let f = 0; f < 5; f++) {
+              const fa = (f * Math.PI * 2) / 5;
+              const frond = new THREE.Mesh(new THREE.ConeGeometry(0.065 * sc, 0.26 * sc, 5), frondMat);
+              frond.scale.set(1, 1, 0.35);
+              frond.position.set(Math.cos(fa) * 0.1 * sc, 0.44 * sc, Math.sin(fa) * 0.1 * sc);
+              frond.rotation.y = -fa; frond.rotation.z = -1.15; frond.castShadow = true;
+              palm.add(frond);
+            }
+            palm.position.set(px, TOP, pz);
+            palm.rotation.y = r() * Math.PI * 2;
+            tg.add(palm);
+            this.sway.push(palm);
+          }
+          const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.18, 0.56, 0.82).filter(() => r() < 0.35), 0.025), this.sandStoneMat);
+          pm.position.y = TOP; tg.add(pm);
           break;
         }
         case 'desert': {

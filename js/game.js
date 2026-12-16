@@ -57,8 +57,8 @@ export function ensureHistory(s) {
   return s.history;
 }
 
-export function newGame({ opponents, difficulty = 'normal', diceDeck = false }) {
-  const board = generateBoard();
+export function newGame({ opponents, difficulty = 'normal', diceDeck = false, mapType = 'classic' }) {
+  const board = generateBoard(mapType);
   const mk = (base, id, isBot) => ({
     id, name: base.name, avatar: base.avatar, color: base.color, personality: base.personality || null, isBot,
     res: emptyRes(), dev: [], knights: 0, roadsLeft: 15, settlementsLeft: 5, citiesLeft: 4,
@@ -82,7 +82,7 @@ export function newGame({ opponents, difficulty = 'normal', diceDeck = false }) 
     dice: null, diceStats: Array(13).fill(0), diceDeck: [],
     longestRoad: null, largestArmy: null, roadLens: [0, 0, 0, 0],
     devPlayed: false, freeRoads: 0, botTradeTried: false, botBankTrades: 0,
-    winner: null, settings: { difficulty, diceDeck },
+    winner: null, settings: { difficulty, diceDeck, mapType },
     history: createHistory(),
   };
 }
@@ -184,7 +184,9 @@ export function setupGrant(s, pid, v) {
   const gains = [];
   for (const h of s.board.vertices[v].hexes) {
     const hx = s.board.hexes[h];
-    if (hx.res && s.bank[hx.res] > 0) {
+    if (hx.res === 'any') {
+      gains.push({ hex: h, pid, res: 'any', n: 1 });
+    } else if (hx.res && s.bank[hx.res] > 0) {
       s.players[pid].res[hx.res]++;
       s.bank[hx.res]--;
       gains.push({ hex: h, pid, res: hx.res, n: 1 });
@@ -228,6 +230,9 @@ export function produce(s, sum) {
     }
   }
   const out = [];
+  for (const x of grants) {
+    if (x.res === 'any') out.push(x); // Oasis wildcard: resolved via player/bot pick
+  }
   for (const r of RESOURCES) {
     const g = grants.filter(x => x.res === r);
     const need = g.reduce((a, x) => a + x.n, 0);

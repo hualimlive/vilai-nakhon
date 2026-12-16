@@ -4,8 +4,8 @@
 import { RESOURCES, PIPS } from './board.js';
 import * as G from './game.js';
 
-const EMO = { wood: '🪵', brick: '🧱', sheep: '🐑', wheat: '🌾', ore: '🪨' };
-const RN = { wood: 'ไม้', brick: 'อิฐ', sheep: 'แกะ', wheat: 'ข้าว', ore: 'แร่' };
+const EMO = { wood: '🪵', brick: '🧱', sheep: '🐑', wheat: '🌾', ore: '🪨', any: '🌴' };
+const RN = { wood: 'ไม้', brick: 'อิฐ', sheep: 'แกะ', wheat: 'ข้าว', ore: 'แร่', any: 'โอเอซิส' };
 const PORT_NAME = { any: 'ท่าเรือ 3:1', wood: 'ท่าเรือไม้ 2:1', brick: 'ท่าเรืออิฐ 2:1', sheep: 'ท่าเรือแกะ 2:1', wheat: 'ท่าเรือข้าว 2:1', ore: 'ท่าเรือแร่ 2:1' };
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -31,9 +31,10 @@ function neutralVertexScore(s, v, ownedRes) {
   let sc = 0;
   for (const hx of info.hexes) {
     let w = 1;
-    if (hx.res === 'wheat') w = 1.12;
+    if (hx.res === 'any') w = 1.5;
+    else if (hx.res === 'wheat') w = 1.12;
     else if (hx.res === 'ore') w = 1.05;
-    if (!ownedRes.has(hx.res)) w *= 1.25;
+    if (hx.res !== 'any' && !ownedRes.has(hx.res)) w *= 1.25;
     sc += hx.pips * w;
     kinds.add(hx.res);
   }
@@ -144,7 +145,7 @@ export function recordRollProduction(s, sum, gains) {
     H.mom.expectedPips += momPips / 30; // 30 non-7 outcomes out of 36
   }
   for (const g of gains) {
-    if (g.pid === 0) {
+    if (g.pid === 0 && g.res !== 'any') {
       H.mom.produced[g.res] = (H.mom.produced[g.res] || 0) + g.n;
       H.mom.actualDrops += g.n;
     }
@@ -165,7 +166,7 @@ function momProductionNow(s) {
     for (const h of s.board.vertices[v].hexes) {
       const hx = s.board.hexes[h];
       if (hx.res && hx.num) {
-        prod[hx.res] += PIPS[hx.num] * m;
+        if (hx.res !== 'any') prod[hx.res] += PIPS[hx.num] * m;
         totalPips += PIPS[hx.num] * m;
       }
     }
@@ -209,7 +210,7 @@ export function analyzeGame(s) {
   for (const st of momSetup) {
     setupPips += st.pips;
     setupRatioSum += st.bestScore > 0 ? Math.min(1, st.score / st.bestScore) : 1;
-    for (const hx of st.hexes) { setupResSet.add(hx.res); setupNums.add(hx.num); }
+    for (const hx of st.hexes) { if (hx.res !== 'any') setupResSet.add(hx.res); setupNums.add(hx.num); }
   }
   const hasRed = setupNums.has(6) || setupNums.has(8);
   const missingStart = RESOURCES.filter(r => !setupResSet.has(r));

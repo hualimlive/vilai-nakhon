@@ -5,7 +5,7 @@ import * as RV from './review.js';
 import { Renderer, RES_EMO as EMO } from './render.js';
 import { Renderer3D, webglAvailable } from './render3d.js';
 import { Sound } from './audio.js';
-import { RESOURCES } from './board.js';
+import { RESOURCES, MAPS } from './board.js';
 import { shuffle } from './rng.js';
 
 const $ = sel => document.querySelector(sel);
@@ -23,7 +23,7 @@ const SPD = { slow: 1.6, normal: 1, fast: 0.55 };
 const DIFF = { easy: 'สบาย ๆ', normal: 'ปกติ', hard: 'เก่ง' };
 
 const settings = Object.assign(
-  { ts: 1.22, music: true, sfx: true, speed: 'normal', difficulty: 'normal', diceDeck: false, opponents: ['papa', 'iw', 'base'], guide: true },
+  { ts: 1.22, music: true, sfx: true, speed: 'normal', difficulty: 'normal', diceDeck: false, mapType: 'classic', opponents: ['papa', 'iw', 'base'], guide: true },
   JSON.parse(localStorage.getItem(SET_KEY) || '{}'),
 );
 if (!settings.v2) { settings.ts = 1.22; settings.v2 = true; localStorage.setItem(SET_KEY, JSON.stringify(settings)); }  // 2026-12: biggest text by default
@@ -442,7 +442,7 @@ async function setupTurn() {
     S.setupSub = 'road';
     save();
     updateHUD();
-    if (g.length) await animateGains(g);
+    if (g.length) await resolveGains(g);
   }
   let e;
   if (p.isBot) {
@@ -511,10 +511,17 @@ async function doRoll(pid) {
     save();
     const blocked = S.board.hexes[S.robber].num === sum;
     const mine = G.emptyRes();
-    for (const g of gains) if (g.pid === 0) mine[g.res] += g.n;
-    const momGot = G.total(mine) ? ` — แม่ได้ ${resStr(mine)}` : '';
+    let momWild = 0;
+    for (const g of gains) {
+      if (g.pid === 0) {
+        if (g.res === 'any') momWild += g.n;
+        else mine[g.res] += g.n;
+      }
+    }
+    const momParts = [G.total(mine) ? resStr(mine) : '', momWild ? `🌴 เลือกฟรี ${momWild} ชิ้น` : ''].filter(Boolean).join(' + ');
+    const momGot = momParts ? ` — แม่ได้ ${momParts}` : '';
     ev(`${p.name} ทอยได้ ${sum}${blocked ? ' (ช่องที่มีโจรไม่ได้ของ)' : ''}${gains.length ? momGot : ' — ไม่มีใครได้ของ'}`);
-    if (gains.length) await animateGains(gains);
+    if (gains.length) await resolveGains(gains);
     await sleep(pid === 0 ? 300 : 1300);
   }
   save();
@@ -1168,6 +1175,79 @@ function victimModal(victims) {
     }).join('')}`, (act, d) => { closeModal(); res(+d.p); });
   });
 }
+function oasisModal(n) {
+  return new Promise(res => {
+    const p = S.players[0];
+    const sel = G.emptyRes();
+    const render = () => {
+      const t = G.total(sel);
+      return `<h2>🌴 โอเอซิสให้ของฟรี!</h2>
+        <p>${n === 1 ? 'แตะเลือกของที่แม่อยากได้ 1 ชิ้น' : `แตะเลือกของที่แม่อยากได้ ${n} ชิ้น (เลือกแล้ว ${t}/${n})`}</p>
+        <div class="tgrid">${RESOURCES.map(r => {
+          const can = S.bank[r] > sel[r] && t < n;
+          const v = sel[r];
+          return `<div class="tcard ${v ? 'sel' : ''} ${S.bank[r] <= 0 ? 'empty' : ''}">
+            <button class="tmain" data-a="pick" data-r="${r}" ${can ? '' : 'disabled'}>
+              <span class="e">${EMO[r]}</span><span class="nm">${RN[r]}</span><small>มี ${p.res[r]}</small>
+            </button>
+            ${v ? `<span class="tbadge">×${v}</span><button class="tsub" data-a="minus" data-r="${r}" aria-label="ลด">−</button>` : ''}
+          </div>`;
+        }).join('')}</div>
+        ${n > 1 ? `<div class="row end" style="margin-top:.5rem"><button class="btn ok big2" data-a="ok" ${t === n ? '' : 'disabled'}>✔ รับของ ${t}/${n} ชิ้น</button></div>` : ''}`;
+    };
+    const finish = () => {
+      closeModal();
+      const list = [];
+      for (const r of RESOURCES) for (let i = 0; i < sel[r]; i++) list.push(r);
+      res(list);
+    };
+    const handler = (act, d) => {
+      if (act === 'pick') {
+        sel[d.r]++;
+        if (n === 1) { finish(); return; }
+      }
+      if (act === 'minus') sel[d.r] = Math.max(0, sel[d.r] - 1);
+      if (act === 'ok') { finish(); return; }
+      openModal(render(), handler);
+    };
+    openModal(render(), handler);
+  });
+}
+
+async function resolveGains(gains) {
+  const fixed = gains.filter(g => g.res !== 'any');
+  const wilds = gains.filter(g => g.res === 'any');
+  if (fixed.length) await animateGains(fixed);
+  if (!wilds.length) return;
+  const byPid = new Map();
+  for (const w of wilds) {
+    const cur = byPid.get(w.pid) || { hex: w.hex, n: 0 };
+    cur.n += w.n;
+    byPid.set(w.pid, cur);
+  }
+  for (const [pid, info] of byPid) {
+    const p = S.players[pid];
+    const bankAvail = RESOURCES.reduce((s, r) => s + S.bank[r], 0);
+    const take = Math.min(info.n, bankAvail);
+    if (!take) continue;
+    const picks = p.isBot ? AI.chooseOasisPicks(S, pid, take) : await oasisModal(take);
+    const got = G.yearOfPlenty(S, pid, picks);
+    if (!got.length) continue;
+    const counts = G.emptyRes();
+    for (const r of got) counts[r]++;
+    if (pid === 0) {
+      const H = G.ensureHistory(S);
+      for (const r of got) { H.mom.produced[r]++; H.mom.actualDrops++; }
+      ev(`🌴 แม่เลือกรับ ${resStr(counts)} จากโอเอซิส`);
+    } else {
+      bubble(pid, `🌴 โอเอซิส! ขอ ${resStr(counts)}`);
+      eventLog.push(`🌴 ${p.name} รับ ${resStr(counts)} จากโอเอซิส`);
+    }
+    const anims = got.map(r => ({ hex: info.hex, pid, res: r, n: 1 }));
+    await animateGains(anims);
+  }
+}
+
 function pickResModal(title, n) {
   return new Promise(res => {
     const sel = G.emptyRes();
@@ -1284,6 +1364,9 @@ function showStart(fromMenu = false) {
     ${Object.entries(G.BOTS).map(([k, b]) => `<button class="choice ${opp.includes(k) ? 'sel' : ''}" data-a="opp" data-k="${k}">
       <span class="e">${avImg(k, b.avatar)}</span><span>${b.name}<br><small style="font-weight:600">${b.desc}</small></span></button>`).join('')}</div>
     <div class="row"><button class="opt" data-a="rand">🎲 สุ่มคู่แข่ง</button></div>
+    <div class="lbl">เลือกแผนที่</div><div class="grid2">
+      ${Object.entries(MAPS).map(([k, m]) => `<button class="choice ${settings.mapType === k ? 'sel' : ''}" data-a="map" data-v="${k}">
+        <span class="e">${m.emo}</span><span>${m.name}<br><small style="font-weight:600">${m.desc}</small></span></button>`).join('')}</div>
     <div class="lbl">ความเก่งของบอท</div><div class="row">
       ${Object.entries(DIFF).map(([k, t]) => `<button class="opt ${settings.difficulty === k ? 'sel' : ''}" data-a="diff" data-v="${k}">${t}</button>`).join('')}</div>
     <div class="lbl">ลูกเต๋า</div><div class="row">
@@ -1301,6 +1384,7 @@ function showStart(fromMenu = false) {
       else { opp.shift(); opp.push(d.k); }
     }
     if (act === 'rand') opp = shuffle(Object.keys(G.BOTS)).slice(0, 3);
+    if (act === 'map') settings.mapType = d.v;
     if (act === 'diff') settings.difficulty = d.v;
     if (act === 'dice') settings.diceDeck = d.v === '1';
     if (act === 'start' && !d.sure && ((S && S.phase !== 'over') || hasSave)) {
@@ -1315,7 +1399,7 @@ function showStart(fromMenu = false) {
       settings.opponents = opp;
       saveSettings();
       closeModal();
-      startGame(G.newGame({ opponents: opp, difficulty: settings.difficulty, diceDeck: settings.diceDeck }));
+      startGame(G.newGame({ opponents: opp, difficulty: settings.difficulty, diceDeck: settings.diceDeck, mapType: settings.mapType || 'classic' }));
       return;
     }
     openModal(render(), handler);

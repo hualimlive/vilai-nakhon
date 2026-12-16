@@ -89,7 +89,10 @@ function production(s, pid) {
     if (!o || o.p !== pid) return;
     for (const h of s.board.vertices[v].hexes) {
       const hx = s.board.hexes[h];
-      if (hx.res && hx.num) prod[hx.res] += PIPS[hx.num] * (o.type === 'city' ? 2 : 1);
+      if (hx.res === 'any' && hx.num) {
+        const share = (PIPS[hx.num] * (o.type === 'city' ? 2 : 1)) / 5;
+        for (const r of RESOURCES) prod[r] += share;
+      } else if (hx.res && hx.num) prod[hx.res] += PIPS[hx.num] * (o.type === 'city' ? 2 : 1);
     }
   });
   return prod;
@@ -103,8 +106,8 @@ export function vertexValue(s, pid, v, prod = production(s, pid)) {
   for (const h of V.hexes) {
     const hx = s.board.hexes[h];
     if (!hx.res || !hx.num) continue;
-    let w = P.w[hx.res];
-    if (!prod[hx.res]) w *= 1.3; // new resource type is worth more
+    let w = hx.res === 'any' ? 1.55 : P.w[hx.res];
+    if (hx.res !== 'any' && !prod[hx.res]) w *= 1.3; // new resource type is worth more
     if (h === s.robber) w *= 0.5;
     val += PIPS[hx.num] * w;
     kinds.add(hx.res);
@@ -316,7 +319,7 @@ export function chooseRobber(s, pid) {
     for (const v of h.verts) {
       const o = s.vOwner[v];
       if (!o) continue;
-      const m = o.type === 'city' ? 2 : 1;
+      const m = (o.type === 'city' ? 2 : 1) * (h.res === 'any' ? 1.4 : 1);
       if (o.p === pid) sc -= 12 * m;
       else sc += m * (PIPS[h.num] || 0.3) * (1 + G.publicVP(s, o.p) * 0.35) + (G.total(s.players[o.p].res) > 0 ? 0.6 : 0);
     }
@@ -328,6 +331,25 @@ export function chooseRobber(s, pid) {
 export function chooseVictim(s, pid, victims) {
   return argmax(victims, v => G.publicVP(s, v) + G.total(s.players[v].res) * 0.15 + rand() * noise(s) * 3);
 }
+export function chooseOasisPicks(s, pid, n) {
+  const p = s.players[pid];
+  const P = PERS[p.personality] || PERS.bank;
+  const goal = goalOptions(s, pid)[0];
+  const cost = goal ? goal.cost : {};
+  const bank = { ...s.bank };
+  const res = { ...p.res };
+  const picks = [];
+  for (let i = 0; i < n; i++) {
+    const avail = RESOURCES.filter(r => bank[r] > 0);
+    if (!avail.length) break;
+    const r = argmax(avail, k => (Math.max(0, (cost[k] || 0) - res[k]) * 2.5) + P.w[k] - res[k] * 0.15 + rand() * 0.15);
+    bank[r]--;
+    res[r]++;
+    picks.push(r);
+  }
+  return picks;
+}
+
 export function chooseDiscard(s, pid, n) {
   const p = s.players[pid];
   const goal = goalOptions(s, pid)[0];

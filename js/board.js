@@ -3,7 +3,11 @@ import { shuffle, randInt } from './rng.js';
 
 export const RESOURCES = ['wood', 'brick', 'sheep', 'wheat', 'ore'];
 export const TERRAIN_RES = {
-  forest: 'wood', hills: 'brick', pasture: 'sheep', fields: 'wheat', mountains: 'ore', desert: null,
+  forest: 'wood', hills: 'brick', pasture: 'sheep', fields: 'wheat', mountains: 'ore', desert: null, oasis: 'any',
+};
+export const MAPS = {
+  classic: { name: 'เกาะคลาสสิก', emo: '🏝️', desc: 'เกาะมาตรฐาน 19 ช่อง' },
+  oasis: { name: 'เกาะโอเอซิส', emo: '🌴', desc: 'กลางเกาะมีโอเอซิส — ออกเลขเมื่อไรเลือกของฟรีได้!' },
 };
 /** Number of ways to roll each sum with two dice ("pips"). */
 export const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12: 1 };
@@ -11,7 +15,7 @@ export const PIPS = { 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 8: 5, 9: 4, 10: 3, 11: 2, 12
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 const SQ3 = Math.sqrt(3);
 
-export function generateBoard() {
+export function generateBoard(mapType = 'classic') {
   const coords = [];
   for (let q = -2; q <= 2; q++) {
     for (let r = -2; r <= 2; r++) {
@@ -19,10 +23,27 @@ export function generateBoard() {
     }
   }
 
-  const terrains = shuffle([
-    ...Array(4).fill('forest'), ...Array(3).fill('hills'), ...Array(4).fill('pasture'),
-    ...Array(4).fill('fields'), ...Array(3).fill('mountains'), 'desert',
-  ]);
+  let terrains;
+  if (mapType === 'oasis') {
+    // Center hex (q=0, r=0) is always the Oasis; one outer hex is the desert (robber start).
+    const centerIdx = coords.findIndex(([q, r]) => q === 0 && r === 0);
+    const outerIdxs = coords.map(([q, r], i) => (Math.max(Math.abs(q), Math.abs(r), Math.abs(-q - r)) === 2 ? i : -1)).filter(i => i >= 0);
+    const desertIdx = outerIdxs[randInt(outerIdxs.length)];
+    const pool = shuffle([
+      ...Array(3).fill('forest'), ...Array(3).fill('hills'), ...Array(4).fill('pasture'),
+      ...Array(4).fill('fields'), ...Array(3).fill('mountains'),
+    ]);
+    terrains = Array(coords.length);
+    terrains[centerIdx] = 'oasis';
+    terrains[desertIdx] = 'desert';
+    let pi = 0;
+    for (let i = 0; i < terrains.length; i++) if (!terrains[i]) terrains[i] = pool[pi++];
+  } else {
+    terrains = shuffle([
+      ...Array(4).fill('forest'), ...Array(3).fill('hills'), ...Array(4).fill('pasture'),
+      ...Array(4).fill('fields'), ...Array(3).fill('mountains'), 'desert',
+    ]);
+  }
 
   const hexes = coords.map(([q, r], i) => ({
     id: i, q, r, x: SQ3 * (q + r / 2), y: 1.5 * r,
@@ -101,5 +122,5 @@ export function generateBoard() {
   }
 
   const robber = hexes.find(h => h.terrain === 'desert').id;
-  return { hexes, vertices, edges, ports, robber };
+  return { mapType, hexes, vertices, edges, ports, robber };
 }
