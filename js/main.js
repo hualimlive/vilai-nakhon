@@ -92,7 +92,8 @@ function renderPlayers() {
     const p = S.players[pid];
     const vp = p.isBot ? G.publicVP(S, pid) : G.totalVP(S, pid);
     const badges = (S.longestRoad === pid ? '<span class="badge" title="ถนนยาวสุด +2">🛤️<span class="blbl"> ถนนยาวสุด +2</span></span>' : '')
-      + (S.largestArmy === pid ? '<span class="badge" title="ทหารมากสุด +2">🛡️<span class="blbl"> ทหารมากสุด +2</span></span>' : '');
+      + (S.largestArmy === pid ? '<span class="badge" title="ทหารมากสุด +2">🛡️<span class="blbl"> ทหารมากสุด +2</span></span>' : '')
+      + (p.oasisBonus ? '<span class="badge" title="บุกเบิกเกาะโอเอซิส +1">🌴<span class="blbl"> โอเอซิส +1</span></span>' : '');
     const active = S.current === pid && S.phase !== 'over' ? 'active' : '';
     return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" data-pid="${pid}" style="--c:${p.color}">
       <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}</span><span class="vp">${vp}</span></div>
@@ -151,7 +152,7 @@ function updateHUD() {
 /** Free house spots (nobody next to them) reachable with at most 2 more of her roads. n = roads needed. */
 function guideSpots() {
   const b = S.board, own = o => o && o.p === 0;
-  const free = v => !S.vOwner[v] && !b.vertices[v].adj.some(a => S.vOwner[a]);
+  const free = v => G.vertexFreeForSettlement(S, v);
   const dist = new Map(), q = [];
   b.vertices.forEach((v, i) => {
     if (own(S.vOwner[i]) || v.edges.some(e => S.eOwner[e] === 0)) { dist.set(i, 0); q.push(i); }
@@ -159,7 +160,7 @@ function guideSpots() {
   while (q.length) {
     const v = q.shift(), d = dist.get(v);
     if (d >= 2) continue;
-    if (S.vOwner[v] && !own(S.vOwner[v])) continue;  // other players' houses block roads
+    if (S.vOwner[v] && !own(S.vOwner[v])) continue;  // other players' houses block routes
     for (const e of b.vertices[v].edges) {
       if (S.eOwner[e] !== null && S.eOwner[e] !== 0) continue;
       const ed = b.edges[e], w = ed.a === v ? ed.b : ed.a;
@@ -559,7 +560,7 @@ async function moveRobber(pid) {
     await sleep(500);
   } else {
     banner('แตะช่องที่จะส่งโจรไป 🦹 (ช่องนั้นจะไม่ได้ของ)');
-    const cands = S.board.hexes.map(h => h.id).filter(id => id !== S.robber);
+    const cands = S.board.hexes.filter(h => h.terrain !== 'sea' && h.id !== S.robber).map(h => h.id);
     hex = await awaitPick('robber', cands, false, 'วางโจร');
   }
   S.robber = hex;
@@ -677,10 +678,17 @@ async function execBotAction(pid, a) {
       G.buildCity(S, pid, a.v); snd.build();
       ev(`${p.name} อัปเกรดบ้านเป็นเมือง 🏰`);
       break;
-    case 'settlement':
+    case 'settlement': {
       if (!G.canAfford(p, G.COST.settlement) || !G.legalSettlements(S, pid).includes(a.v)) return false;
-      G.buildSettlement(S, pid, a.v); snd.build();
-      ev(`${p.name} สร้างบ้านใหม่ 🏠`);
+      const disc = G.buildSettlement(S, pid, a.v); snd.build();
+      if (disc) { bubble(pid, '🌴 ถึงเกาะโอเอซิสแล้ว! +1 แต้ม!'); ev(`🌴 ${p.name} บุกเบิกเกาะโอเอซิสสำเร็จ! (+1 แต้ม)`); }
+      else ev(`${p.name} สร้างบ้านใหม่ 🏠`);
+      break;
+    }
+    case 'ship':
+      if (!G.canAfford(p, G.COST.ship) || !G.legalShips(S, pid).includes(a.e)) return false;
+      G.buildShip(S, pid, a.e); snd.build();
+      ev(`${p.name} ต่อเรือออกทะเล ⛵`);
       break;
     case 'road':
       if (!G.legalRoads(S, pid).includes(a.e)) return false;
@@ -811,6 +819,7 @@ $('#btnBuild').onclick = () => {
   const p = S.players[0];
   const opts = [
     { k: 'road', emo: '🛤️', name: 'ถนน', cost: G.COST.road, spots: G.legalRoads(S, 0).length, left: p.roadsLeft },
+    ...(G.hasSea(S) ? [{ k: 'ship', emo: '⛵', name: 'เรือ (ล่องไปเกาะโอเอซิส)', cost: G.COST.ship, spots: G.legalShips(S, 0).length, left: p.shipsLeft ?? 15 }] : []),
     { k: 'settlement', emo: '🏠', name: 'บ้าน (+1 แต้ม)', cost: G.COST.settlement, spots: G.legalSettlements(S, 0).length, left: p.settlementsLeft },
     { k: 'city', emo: '🏰', name: 'เมือง (+1 แต้ม, ผลผลิต ×2)', cost: G.COST.city, spots: G.legalCities(S, 0).length, left: p.citiesLeft },
     { k: 'dev', emo: '⭐', name: 'ของพิเศษ (สุ่ม)', cost: G.COST.dev, spots: S.devDeck.length, left: S.devDeck.length },
@@ -823,7 +832,7 @@ $('#btnBuild').onclick = () => {
     }).join(' ');
     let why = '';
     if (!o.left) why = 'หมดแล้ว';
-    else if (!o.spots) why = o.k === 'city' ? 'ต้องมีบ้านก่อน' : o.k === 'settlement' ? 'ต้องต่อถนนออกไปก่อน' : 'ไม่มีที่ว่างให้สร้าง';
+    else if (!o.spots) why = o.k === 'city' ? 'ต้องมีบ้านก่อน' : o.k === 'settlement' ? 'ต้องต่อถนนหรือเรือออกไปก่อน' : o.k === 'ship' ? 'ต้องมีบ้านติดทะเลหรือเรือก่อน' : 'ไม่มีที่ว่างให้สร้าง';
     if (o.left && miss.n) why = why ? `${why} · ขาด ${resStr(miss.m)}` : `ขาด ${resStr(miss.m)}`;
     return `<button class="choice" data-a="build" data-k="${o.k}" ${why ? 'disabled' : ''}>
       <span class="e">${o.emo}</span><span style="flex:1">${o.name}<br><span class="res-line">${costHtml}</span></span>
@@ -851,18 +860,21 @@ async function humanBuild(k) {
     afterHumanAction();
     return;
   }
-  const cands = k === 'road' ? G.legalRoads(S, 0) : k === 'settlement' ? G.legalSettlements(S, 0) : G.legalCities(S, 0);
-  banner(k === 'road' ? 'แตะเส้นที่จะสร้างถนน' : k === 'settlement' ? 'แตะจุดที่จะสร้างบ้าน' : 'แตะบ้านที่จะอัปเกรดเป็นเมือง');
-  const id = await awaitPick(k, cands, true, k === 'road' ? 'สร้างถนน' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
+  const cands = k === 'road' ? G.legalRoads(S, 0) : k === 'ship' ? G.legalShips(S, 0) : k === 'settlement' ? G.legalSettlements(S, 0) : G.legalCities(S, 0);
+  banner(k === 'road' ? 'แตะเส้นที่จะสร้างถนน' : k === 'ship' ? 'แตะเส้นทางทะเลที่จะวางเรือ ⛵' : k === 'settlement' ? 'แตะจุดที่จะสร้างบ้าน' : 'แตะบ้านที่จะอัปเกรดเป็นเมือง');
+  const id = await awaitPick(k, cands, true, k === 'road' ? 'สร้างถนน' : k === 'ship' ? 'วางเรือ' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
   if (id === null) { banner('🌸 สร้าง แลก หรือกด ✅ จบตา'); updateHUD(); return; }
-  pushUndo(k === 'road' ? 'สร้างถนน' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
+  pushUndo(k === 'road' ? 'สร้างถนน' : k === 'ship' ? 'วางเรือ' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
+  let discovered = false;
   if (k === 'road') G.buildRoad(S, 0, id);
-  else if (k === 'settlement') G.buildSettlement(S, 0, id);
+  else if (k === 'ship') G.buildShip(S, 0, id);
+  else if (k === 'settlement') discovered = G.buildSettlement(S, 0, id);
   else G.buildCity(S, 0, id);
   RV.recordEvent(S, 0, k, { id, vp: G.totalVP(S, 0) });
   RV.recordVpSnap(S);
   snd.build();
-  banner(k === 'road' ? 'สร้างถนนแล้ว 🛤️' : k === 'settlement' ? 'สร้างบ้านแล้ว 🏠' : 'อัปเกรดเป็นเมืองแล้ว 🏰');
+  if (discovered) { snd.win(); banner('🌴 แม่บุกเบิกเกาะโอเอซิสสำเร็จ! (+1 แต้มโบนัส)'); }
+  else banner(k === 'road' ? 'สร้างถนนแล้ว 🛤️' : k === 'ship' ? 'ต่อเรือออกทะเลแล้ว ⛵' : k === 'settlement' ? 'สร้างบ้านแล้ว 🏠' : 'อัปเกรดเป็นเมืองแล้ว 🏰');
   afterHumanAction();
 }
 
@@ -884,6 +896,7 @@ $('#btnTrade').onclick = () => {
     const list = [
       { k: 'city', emo: '🏰', name: 'เมือง', cost: G.COST.city, ok: p.citiesLeft > 0 && G.legalCities(S, 0).length > 0 },
       { k: 'settlement', emo: '🏠', name: 'บ้าน', cost: G.COST.settlement, ok: p.settlementsLeft > 0 && G.legalSettlements(S, 0).length > 0 },
+      ...(G.hasSea(S) ? [{ k: 'ship', emo: '⛵', name: 'เรือ', cost: G.COST.ship, ok: (p.shipsLeft ?? 15) > 0 && G.legalShips(S, 0).length > 0 }] : []),
       { k: 'road', emo: '🛤️', name: 'ถนน', cost: G.COST.road, ok: p.roadsLeft > 0 && G.legalRoads(S, 0).length > 0 },
       { k: 'dev', emo: '⭐', name: 'ของพิเศษ', cost: G.COST.dev, ok: S.devDeck.length > 0 },
     ];

@@ -117,6 +117,10 @@ export function vertexValue(s, pid, v, prod = production(s, pid)) {
     if (V.port === 'any') val += 1.2;
     else val += prod[V.port] >= 5 ? 2.5 : 0.4;
   }
+  if (G.hasSea(s)) {
+    if (V.island === 1 && !s.players[pid].oasisBonus) val += 5.5;
+    else if (s.phase === 'setup' && V.edges.some(e => s.board.edges[e].canSea)) val += 0.9;
+  }
   return val;
 }
 
@@ -146,7 +150,7 @@ export function roadTarget(s, pid) {
   const prod = production(s, pid);
   const start = new Set();
   for (const e of E) {
-    if (s.eOwner[e.id] !== pid) continue;
+    if (s.eOwner[e.id] !== pid || G.edgeKind(s, e.id) !== 'road') continue;
     for (const v of [e.a, e.b]) { const o = s.vOwner[v]; if (!o || o.p === pid) start.add(v); }
   }
   s.vOwner.forEach((o, v) => { if (o && o.p === pid) start.add(v); });
@@ -163,7 +167,42 @@ export function roadTarget(s, pid) {
     const o = s.vOwner[v];
     if (o && o.p !== pid) continue;
     for (const e of V[v].edges) {
-      if (s.eOwner[e] !== null) continue;
+      if (s.eOwner[e] !== null || E[e].canRoad === false) continue;
+      const ed = E[e];
+      const w = ed.a === v ? ed.b : ed.a;
+      if (seen.has(w)) continue;
+      seen.add(w);
+      queue.push({ v: w, d: d + 1, first: first ?? e });
+    }
+  }
+  return best;
+}
+
+/** First sea edge towards the best free settlement spot across the sea (especially Oasis Island). */
+export function shipTarget(s, pid) {
+  if (!G.hasSea(s)) return null;
+  const V = s.board.vertices, E = s.board.edges;
+  const prod = production(s, pid);
+  const start = new Set();
+  for (const e of E) {
+    if (s.eOwner[e.id] !== pid || G.edgeKind(s, e.id) !== 'ship') continue;
+    for (const v of [e.a, e.b]) { const o = s.vOwner[v]; if (!o || o.p === pid) start.add(v); }
+  }
+  s.vOwner.forEach((o, v) => { if (o && o.p === pid) start.add(v); });
+  const seen = new Set(start);
+  const queue = [...start].map(v => ({ v, d: 0, first: null }));
+  let best = null, bs = 0;
+  while (queue.length) {
+    const { v, d, first } = queue.shift();
+    if (d > 0 && G.vertexFreeForSettlement(s, v)) {
+      const sc = jit(s, vertexValue(s, pid, v, prod)) / d;
+      if (sc > bs) { bs = sc; best = first; }
+    }
+    if (d >= 4) continue;
+    const o = s.vOwner[v];
+    if (o && o.p !== pid) continue;
+    for (const e of V[v].edges) {
+      if (s.eOwner[e] !== null || !E[e].canSea) continue;
       const ed = E[e];
       const w = ed.a === v ? ed.b : ed.a;
       if (seen.has(w)) continue;
@@ -181,9 +220,15 @@ function goalOptions(s, pid) {
   if (G.legalCities(s, pid).length) opts.push({ type: 'city', cost: G.COST.city, w: P.goal.city * 1.3 });
   if (G.legalSettlements(s, pid).length) {
     opts.push({ type: 'settlement', cost: G.COST.settlement, w: P.goal.settlement * 1.25 });
-  } else if (p.roadsLeft > 0 && p.settlementsLeft > 0) {
-    const e = roadTarget(s, pid);
-    if (e !== null) opts.push({ type: 'road', cost: G.COST.road, w: P.goal.road, edge: e });
+  } else {
+    if (G.hasSea(s) && (p.shipsLeft ?? 15) > 0 && p.settlementsLeft > 0) {
+      const se = shipTarget(s, pid);
+      if (se !== null) opts.push({ type: 'ship', cost: G.COST.ship, w: P.goal.settlement * (p.oasisBonus ? 0.85 : 1.15), edge: se });
+    }
+    if (p.roadsLeft > 0 && p.settlementsLeft > 0) {
+      const e = roadTarget(s, pid);
+      if (e !== null) opts.push({ type: 'road', cost: G.COST.road, w: P.goal.road, edge: e });
+    }
   }
   if (s.devDeck.length) opts.push({ type: 'dev', cost: G.COST.dev, w: P.goal.dev * 0.7 });
   for (const o of opts) {
@@ -289,6 +334,7 @@ export function chooseAction(s, pid) {
   if (goal) {
     if (G.canAfford(p, goal.cost)) {
       if (goal.type === 'road') return { type: 'road', e: goal.edge };
+      if (goal.type === 'ship') return { type: 'ship', e: goal.edge };
       if (goal.type === 'dev') return { type: 'dev' };
     }
     const tr = bankTradeFor(s, pid, goal.cost);
@@ -302,6 +348,10 @@ export function chooseAction(s, pid) {
 
   // Spend a big hand rather than risk losing half to the robber.
   const handBig = G.total(p.res) > 7;
+  if (G.hasSea(s) && G.canAfford(p, G.COST.ship) && (p.shipsLeft ?? 15) > 0 && handBig) {
+    const se = shipTarget(s, pid);
+    if (se !== null) return { type: 'ship', e: se };
+  }
   if (G.canAfford(p, G.COST.road) && p.roadsLeft > 0 && (p.personality === 'base' || handBig)) {
     const e = roadTarget(s, pid);
     if (e !== null) return { type: 'road', e };
@@ -314,7 +364,7 @@ export function chooseAction(s, pid) {
 export function chooseRobber(s, pid) {
   let best = null, bs = -Infinity;
   for (const h of s.board.hexes) {
-    if (h.id === s.robber) continue;
+    if (h.id === s.robber || h.terrain === 'sea') continue;
     let sc = 0;
     for (const v of h.verts) {
       const o = s.vOwner[v];

@@ -67,7 +67,7 @@ export class Renderer {
 
   posOf(type, id) {
     const b = this.s.board;
-    if (type === 'road') { const e = b.edges[id]; const a = b.vertices[e.a], c = b.vertices[e.b]; return [(a.x + c.x) / 2, (a.y + c.y) / 2]; }
+    if (type === 'road' || type === 'ship') { const e = b.edges[id]; const a = b.vertices[e.a], c = b.vertices[e.b]; return [(a.x + c.x) / 2, (a.y + c.y) / 2]; }
     if (type === 'robber' || type === 'hex') { const h = b.hexes[id]; return [h.x, h.y]; }
     const v = b.vertices[id]; return [v.x, v.y];
   }
@@ -161,6 +161,15 @@ export class Renderer {
 
     // Tiles
     for (const h of s.board.hexes) {
+      if (h.terrain === 'sea') {
+        const [cx, cy] = this.P(h.x, h.y);
+        c.save();
+        this.hexPath(c, h, 0.96);
+        c.strokeStyle = 'rgba(170,230,255,0.28)'; c.lineWidth = z * 0.03; c.setLineDash([z * 0.14, z * 0.1]); c.stroke();
+        c.restore();
+        this.emoji(c, '〰️', cx, cy, z * 0.34);
+        continue;
+      }
       const t = TERR[h.terrain];
       const [cx, cy] = this.P(h.x, h.y);
       const gr = c.createRadialGradient(cx - z * 0.3, cy - z * 0.4, z * 0.1, cx, cy, z * 1.1);
@@ -200,6 +209,27 @@ export class Renderer {
     c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
     c.strokeStyle = color; c.lineWidth = z * 0.13; c.stroke();
     c.globalAlpha = 1;
+  }
+
+  drawShip(c, e, color, alpha = 1) {
+    const b = this.s.board, z = this.size;
+    const [x1, y1] = this.P(b.vertices[e.a].x, b.vertices[e.a].y);
+    const [x2, y2] = this.P(b.vertices[e.b].x, b.vertices[e.b].y);
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    c.save();
+    c.globalAlpha = alpha;
+    // Hull
+    c.fillStyle = color; c.strokeStyle = '#1f2b3a'; c.lineWidth = z * 0.04;
+    c.beginPath();
+    c.moveTo(mx - z * 0.24, my + z * 0.02); c.lineTo(mx + z * 0.24, my + z * 0.02);
+    c.lineTo(mx + z * 0.16, my + z * 0.14); c.lineTo(mx - z * 0.16, my + z * 0.14);
+    c.closePath(); c.fill(); c.stroke();
+    // Sail
+    c.fillStyle = '#fffaf0';
+    c.beginPath();
+    c.moveTo(mx, my - z * 0.24); c.lineTo(mx + z * 0.19, my + z * 0.01); c.lineTo(mx, my + z * 0.01);
+    c.closePath(); c.fill(); c.stroke();
+    c.restore();
   }
 
   drawBuilding(c, v, type, color, alpha = 1) {
@@ -267,7 +297,11 @@ export class Renderer {
     }
 
     this.drawRobber(c, s.board.hexes[s.robber]);
-    s.eOwner.forEach((p, i) => { if (p !== null) this.drawRoad(c, s.board.edges[i], s.players[p].color); });
+    s.eOwner.forEach((p, i) => {
+      if (p === null) return;
+      if (s.eKind && s.eKind[i] === 'ship') this.drawShip(c, s.board.edges[i], s.players[p].color);
+      else this.drawRoad(c, s.board.edges[i], s.players[p].color);
+    });
     s.vOwner.forEach((o, i) => { if (o) this.drawBuilding(c, s.board.vertices[i], o.type, s.players[o.p].color); });
 
     if (this.hl) {
@@ -278,12 +312,13 @@ export class Renderer {
         if (type === 'robber') {
           this.hexPath(c, s.board.hexes[id], 0.88);
           c.strokeStyle = `rgba(255,211,77,${0.5 + 0.5 * pulse})`; c.lineWidth = z * 0.08; c.stroke();
-        } else if (type === 'road') {
+        } else if (type === 'road' || type === 'ship') {
           const e = s.board.edges[id];
-          const [x, y] = this.P(...this.posOf('road', id));
-          this.drawRoad(c, e, `rgba(255,255,255,${0.35 + 0.35 * pulse})`, 0.8);
+          const [x, y] = this.P(...this.posOf(type, id));
+          if (type === 'ship') this.drawShip(c, e, `rgba(110,230,255,${0.4 + 0.4 * pulse})`, 0.85);
+          else this.drawRoad(c, e, `rgba(255,255,255,${0.35 + 0.35 * pulse})`, 0.8);
           c.beginPath(); c.arc(x, y, z * 0.13, 0, Math.PI * 2);
-          c.fillStyle = '#ffd34d'; c.fill();
+          c.fillStyle = type === 'ship' ? '#5ce1ff' : '#ffd34d'; c.fill();
         } else {
           const [x, y] = this.P(...this.posOf('vertex', id));
           c.beginPath(); c.arc(x, y, z * (0.16 + 0.05 * pulse), 0, Math.PI * 2);
@@ -297,6 +332,7 @@ export class Renderer {
       const { type, id, color } = this.sel;
       const a = 0.65 + 0.35 * Math.sin(t / 150);
       if (type === 'road') this.drawRoad(c, s.board.edges[id], color, a);
+      else if (type === 'ship') this.drawShip(c, s.board.edges[id], color, a);
       else if (type === 'settlement' || type === 'city') this.drawBuilding(c, s.board.vertices[id], type, color, a);
       else if (type === 'robber') {
         this.hexPath(c, s.board.hexes[id], 0.88);

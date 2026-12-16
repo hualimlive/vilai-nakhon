@@ -4,6 +4,7 @@ import { randInt, shuffle } from './rng.js';
 
 export const COST = {
   road: { wood: 1, brick: 1 },
+  ship: { wood: 1, sheep: 1 },
   settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
   city: { wheat: 2, ore: 3 },
   dev: { sheep: 1, wheat: 1, ore: 1 },
@@ -61,7 +62,7 @@ export function newGame({ opponents, difficulty = 'normal', diceDeck = false, ma
   const board = generateBoard(mapType);
   const mk = (base, id, isBot) => ({
     id, name: base.name, avatar: base.avatar, color: base.color, personality: base.personality || null, isBot,
-    res: emptyRes(), dev: [], knights: 0, roadsLeft: 15, settlementsLeft: 5, citiesLeft: 4,
+    res: emptyRes(), dev: [], knights: 0, roadsLeft: 15, shipsLeft: 15, settlementsLeft: 5, citiesLeft: 4, oasisBonus: false,
   });
   const players = [mk(HUMAN, 0, false), ...opponents.map((k, i) => mk(BOTS[k], i + 1, true))];
   const devDeck = shuffle([
@@ -76,6 +77,7 @@ export function newGame({ opponents, difficulty = 'normal', diceDeck = false, ma
     version: 1, board, players,
     vOwner: Array(board.vertices.length).fill(null),
     eOwner: Array(board.edges.length).fill(null),
+    eKind: Array(board.edges.length).fill(null),
     robber: board.robber, bank, devDeck,
     phase: 'setup', setupQueue: [...order, ...order.slice().reverse()], setupIndex: 0, setupSub: 'settlement', lastSetupVertex: null,
     current: order[0], first, turnNo: 0,
@@ -108,11 +110,19 @@ function pay(s, p, cost) {
 }
 
 // ---------- placement legality ----------
-export function vertexFreeForSettlement(s, v) {
-  if (s.vOwner[v]) return false;
-  return !s.board.vertices[v].adj.some(a => s.vOwner[a]);
+export function hasSea(s) {
+  return s.board.mapType === 'oasis' || s.board.edges.some(e => e.canSea);
 }
-function touchesOwnRoad(s, pid, v) {
+export function edgeKind(s, eid) {
+  return (s.eKind && s.eKind[eid]) || (s.eOwner[eid] !== null ? 'road' : null);
+}
+export function vertexFreeForSettlement(s, v) {
+  const vx = s.board.vertices[v];
+  if (vx.isLand === false) return false;
+  if (s.vOwner[v]) return false;
+  return !vx.adj.some(a => s.vOwner[a]);
+}
+function touchesOwnRoute(s, pid, v) {
   return s.board.vertices[v].edges.some(e => s.eOwner[e] === pid);
 }
 export function legalSettlements(s, pid) {
@@ -121,26 +131,31 @@ export function legalSettlements(s, pid) {
   const out = [];
   for (const v of s.board.vertices) {
     if (!vertexFreeForSettlement(s, v.id)) continue;
-    if (!setup && !touchesOwnRoad(s, pid, v.id)) continue;
+    if (setup && v.island > 0) continue; // Seafarers: must start on mainland and sail to Oasis Island
+    if (!setup && !touchesOwnRoute(s, pid, v.id)) continue;
     out.push(v.id);
   }
   return out;
 }
-function roadConnects(s, pid, e) {
+function edgeConnects(s, pid, e, kind) {
   for (const v of [e.a, e.b]) {
     const o = s.vOwner[v];
     if (o && o.p === pid) return true;
     if (o) continue; // opponent building blocks connection through this vertex
-    if (s.board.vertices[v].edges.some(x => x !== e.id && s.eOwner[x] === pid)) return true;
+    if (s.board.vertices[v].edges.some(x => x !== e.id && s.eOwner[x] === pid && edgeKind(s, x) === kind)) return true;
   }
   return false;
 }
 export function legalRoads(s, pid) {
   if (s.players[pid].roadsLeft <= 0) return [];
   if (s.phase === 'setup') {
-    return s.board.vertices[s.lastSetupVertex].edges.filter(e => s.eOwner[e] === null);
+    return s.board.vertices[s.lastSetupVertex].edges.filter(e => s.eOwner[e] === null && s.board.edges[e].canRoad !== false);
   }
-  return s.board.edges.filter(e => s.eOwner[e.id] === null && roadConnects(s, pid, e)).map(e => e.id);
+  return s.board.edges.filter(e => e.canRoad !== false && s.eOwner[e.id] === null && edgeConnects(s, pid, e, 'road')).map(e => e.id);
+}
+export function legalShips(s, pid) {
+  if (!hasSea(s) || (s.players[pid].shipsLeft ?? 15) <= 0) return [];
+  return s.board.edges.filter(e => e.canSea && s.eOwner[e.id] === null && edgeConnects(s, pid, e, 'ship')).map(e => e.id);
 }
 export function legalCities(s, pid) {
   if (s.players[pid].citiesLeft <= 0) return [];
@@ -155,13 +170,26 @@ export function buildSettlement(s, pid, v, free = false) {
   if (!free) pay(s, p, COST.settlement);
   s.vOwner[v] = { p: pid, type: 'settlement' };
   p.settlementsLeft--;
+  const discovered = s.board.vertices[v].island === 1 && !p.oasisBonus;
+  if (discovered) p.oasisBonus = true;
   updateLongestRoad(s); // may cut an opponent's road
+  return discovered;
 }
 export function buildRoad(s, pid, e, free = false) {
   const p = s.players[pid];
   if (!free) pay(s, p, COST.road);
   s.eOwner[e] = pid;
+  if (s.eKind) s.eKind[e] = 'road';
   p.roadsLeft--;
+  updateLongestRoad(s);
+}
+export function buildShip(s, pid, e, free = false) {
+  const p = s.players[pid];
+  if (!free) pay(s, p, COST.ship);
+  s.eOwner[e] = pid;
+  if (!s.eKind) s.eKind = Array(s.board.edges.length).fill(null);
+  s.eKind[e] = 'ship';
+  p.shipsLeft = (p.shipsLeft ?? 15) - 1;
   updateLongestRoad(s);
 }
 export function buildCity(s, pid, v) {
@@ -360,19 +388,22 @@ export function roadLength(s, pid) {
   if (!mine.length) return 0;
   let best = 0;
   const used = new Set();
-  const dfs = (v, len) => {
+  const dfs = (v, len, prevKind) => {
     if (len > best) best = len;
     const o = s.vOwner[v];
-    if (len > 0 && o && o.p !== pid) return; // opponent building breaks the road
+    if (len > 0 && o && o.p !== pid) return; // opponent building breaks the route
+    const canSwitch = !!(o && o.p === pid);
     for (const e of V[v].edges) {
       if (s.eOwner[e] !== pid || used.has(e)) continue;
+      const k = edgeKind(s, e);
+      if (prevKind && k !== prevKind && !canSwitch) continue; // road <-> ship requires own house/city
       used.add(e);
       const ed = E[e];
-      dfs(ed.a === v ? ed.b : ed.a, len + 1);
+      dfs(ed.a === v ? ed.b : ed.a, len + 1, k);
       used.delete(e);
     }
   };
-  for (const e of mine) { dfs(e.a, 0); dfs(e.b, 0); }
+  for (const e of mine) { dfs(e.a, 0, null); dfs(e.b, 0, null); }
   return best;
 }
 export function updateLongestRoad(s) {
@@ -397,6 +428,7 @@ export function publicVP(s, pid) {
   for (const o of s.vOwner) if (o && o.p === pid) vp += o.type === 'city' ? 2 : 1;
   if (s.longestRoad === pid) vp += 2;
   if (s.largestArmy === pid) vp += 2;
+  if (s.players[pid].oasisBonus) vp += 1;
   return vp;
 }
 export function hiddenVP(s, pid) {

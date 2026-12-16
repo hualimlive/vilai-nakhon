@@ -439,6 +439,16 @@ export class Renderer3D {
     this.duneMat = new THREE.MeshStandardMaterial({ color: 0xf1d79a, roughness: 0.95 });
     for (const h of b.hexes) {
       const tg = new THREE.Group(); tg.position.set(h.x, 0, h.y);
+      if (h.terrain === 'sea') {
+        const seaRim = new THREE.Mesh(hexRing(0.95, 0.90),
+          new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+        seaRim.position.y = 0.03; seaRim.renderOrder = 1;
+        tg.add(seaRim);
+        tg.userData.hex = h.id;
+        this.tiles[h.id] = tg;
+        this.root.add(tg);
+        continue;
+      }
       const tile = new THREE.Mesh(tileGeo, vinylMat(TERR[h.terrain], tier));
       tile.castShadow = tile.receiveShadow = true;
       tg.add(tile);
@@ -749,7 +759,7 @@ export class Renderer3D {
 
   worldOf(type, id) {
     const b = this.board;
-    if (type === 'road') { const e = b.edges[id], a = b.vertices[e.a], c = b.vertices[e.b]; return new THREE.Vector3((a.x + c.x) / 2, TOP + 0.05, (a.y + c.y) / 2); }
+    if (type === 'road' || type === 'ship') { const e = b.edges[id], a = b.vertices[e.a], c = b.vertices[e.b]; return new THREE.Vector3((a.x + c.x) / 2, TOP + 0.05, (a.y + c.y) / 2); }
     if (type === 'robber' || type === 'hex') return this.hexPos(id).add(new THREE.Vector3(0, 0.2, 0));
     const v = b.vertices[id]; return new THREE.Vector3(v.x, TOP + 0.1, v.y);
   }
@@ -788,6 +798,33 @@ export class Renderer3D {
     g.add(edge, m);
     g.position.set((va.x + vb.x) / 2, TOP, (va.y + vb.y) / 2);
     g.rotation.y = -Math.atan2(dz, dx);
+    return g;
+  }
+
+  makeShip(eid, color, ghost = false) {
+    const b = this.board, e = b.edges[eid], va = b.vertices[e.a], vb = b.vertices[e.b];
+    const g = new THREE.Group();
+    const dx = vb.x - va.x, dz = vb.y - va.y, len = Math.hypot(dx, dz);
+    const wood = this.colorMat('#5a3b1c');
+    const sailMat = this.colorMat('#fffaf0');
+    const cMat = this.colorMat(color);
+    // Boat hull in player color with wooden keel
+    const keel = new THREE.Mesh(new RoundedBoxGeometry(len * 0.56, 0.09, 0.22, 3, 0.04), wood);
+    keel.position.y = 0.06;
+    const hull = new THREE.Mesh(new RoundedBoxGeometry(len * 0.52, 0.1, 0.2, 3, 0.04), cMat);
+    hull.position.y = 0.12; hull.castShadow = true; hull.receiveShadow = true;
+    // Mast + billowing cream sail + player pennant
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.48, 8), wood);
+    mast.position.y = 0.36; mast.castShadow = true;
+    const sail = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.32, 0.28, 2, 0.01), sailMat);
+    sail.position.set(0.04, 0.35, 0); sail.rotation.z = -0.1; sail.castShadow = true;
+    const pennant = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.07, 0.02, 2, 0.006), cMat);
+    pennant.position.set(-0.07, 0.57, 0);
+    g.add(keel, hull, mast, sail, pennant);
+    const pureSea = !e.canRoad;
+    g.position.set((va.x + vb.x) / 2, pureSea ? 0.04 : TOP, (va.y + vb.y) / 2);
+    g.rotation.y = -Math.atan2(dz, dx);
+    if (!ghost) this.sway.push(g);
     return g;
   }
 
@@ -837,7 +874,11 @@ export class Renderer3D {
   syncPieces(initial) {
     const s = this.s; if (!s || !this.board) return;
     const want = new Map();
-    s.eOwner.forEach((p, i) => { if (p !== null) want.set(`r${i}`, { kind: 'road', id: i, color: s.players[p].color }); });
+    s.eOwner.forEach((p, i) => {
+      if (p === null) return;
+      const isShip = s.eKind && s.eKind[i] === 'ship';
+      want.set(`${isShip ? 's' : 'r'}${i}`, { kind: isShip ? 'ship' : 'road', id: i, color: s.players[p].color });
+    });
     s.vOwner.forEach((o, i) => { if (o) want.set(`b${i}${o.type}`, { kind: o.type, id: i, color: s.players[o.p].color }); });
     for (const [k, obj] of this.objs) {
       if (k === 'robber' || want.has(k)) continue;
@@ -848,7 +889,9 @@ export class Renderer3D {
     for (const [k, w] of want) {
       if (this.objs.has(k) && !initial) continue;
       if (this.objs.has(k)) this.pieces.remove(this.objs.get(k));
-      const obj = w.kind === 'road' ? this.makeRoad(w.id, w.color) : this.makeBuilding(w.id, w.kind, w.color);
+      const obj = w.kind === 'road' ? this.makeRoad(w.id, w.color)
+        : w.kind === 'ship' ? this.makeShip(w.id, w.color)
+          : this.makeBuilding(w.id, w.kind, w.color);
       this.pieces.add(obj); this.objs.set(k, obj);
       if (!initial) {
         this.anims.push({ obj, t0: now, dur: 650, kind: 'pop' });
@@ -922,16 +965,17 @@ export class Renderer3D {
           const ring = top(new THREE.Mesh(hexRing(0.92, 0.8), new THREE.MeshBasicMaterial({ color: 0xffd34d, side: THREE.DoubleSide })));
           ring.position.set(h.x, TOP + 0.02, h.y);
           this.fx.add(ring); this.fxPulse.push({ m: ring, kind: 'alpha' });
-        } else if (type === 'road') {
-          const p = this.worldOf('road', id);
-          // bright road ghost + a ring marker as big as the house spots, outlined so it shows on gold wheat too
-          const ghost = this.makeRoad(id, '#ffffff');
-          ghost.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0.85, depthTest: false }); o.renderOrder = 9; } });
+        } else if (type === 'road' || type === 'ship') {
+          const p = this.worldOf(type, id);
+          const isShip = type === 'ship';
+          // bright ghost + ring marker outlined so it shows on both gold wheat and blue sea
+          const ghost = isShip ? this.makeShip(id, '#7be8ff', true) : this.makeRoad(id, '#ffffff');
+          ghost.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ color: isShip ? 0x7be8ff : 0xfff3a0, transparent: true, opacity: 0.85, depthTest: false }); o.renderOrder = 9; } });
           this.fx.add(ghost);
           const y = new THREE.Vector3(0, 0.04, 0);
-          const disc = top(new THREE.Mesh(new THREE.CircleGeometry(0.15, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.75 })), 10);
-          const ring = top(new THREE.Mesh(new THREE.RingGeometry(0.15, 0.2, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff9800 })), 11);
-          const edge = top(new THREE.Mesh(new THREE.RingGeometry(0.2, 0.23, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3a2a1a, opacity: 0.85 })), 11);
+          const disc = top(new THREE.Mesh(new THREE.CircleGeometry(0.15, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.78 })), 10);
+          const ring = top(new THREE.Mesh(new THREE.RingGeometry(0.15, 0.2, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: isShip ? 0x00c8ff : 0xff9800 })), 11);
+          const edge = top(new THREE.Mesh(new THREE.RingGeometry(0.2, 0.23, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0e3b5c, opacity: 0.85 })), 11);
           for (const m of [disc, ring, edge]) { m.position.copy(p).add(y); this.fx.add(m); this.fxPulse.push({ m, kind: 'scale' }); }
         } else {
           const p = this.worldOf('vertex', id);
@@ -961,6 +1005,7 @@ export class Renderer3D {
       const { type, id, color } = this.sel;
       let ghost;
       if (type === 'road') ghost = this.makeRoad(id, color);
+      else if (type === 'ship') ghost = this.makeShip(id, color, true);
       else if (type === 'settlement' || type === 'city') ghost = this.makeBuilding(id, type, color, true);
       else if (type === 'robber') {
         ghost = this.makeRobber();
