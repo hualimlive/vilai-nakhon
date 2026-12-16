@@ -881,16 +881,18 @@ $('#btnTrade').onclick = () => {
       { k: 'dev', emo: '⭐', name: 'ของพิเศษ', cost: G.COST.dev, ok: S.devDeck.length > 0 },
     ];
     return list.filter(g => g.ok).map(g => ({ ...g, miss: G.missing(p, g.cost) }))
-      .filter(g => g.miss.n >= 1 && g.miss.n <= 2);
+      .filter(g => g.miss.n >= 1);
   };
 
+  let goalHint = '';
   const applyQuickGoal = key => {
     const p = S.players[0], rates = G.tradeRates(S, 0);
     const goal = quickGoals().find(g => g.k === key);
     if (!goal) return;
-    const missKeys = Object.keys(goal.miss.m);
+    goalHint = '';
+    const missEntries = Object.entries(goal.miss.m).sort((a, b) => b[1] - a[1]);
     if (tab === 'bank') {
-      get = missKeys.find(r => S.bank[r] > 0) || missKeys[0];
+      get = (missEntries.find(([r]) => S.bank[r] > 0) || missEntries[0])[0];
       // Pick the resource with the most spare above what this goal needs.
       const cands = RESOURCES.filter(r => r !== get && p.res[r] >= rates[r])
         .sort((a, b) => (p.res[b] - (goal.cost[b] || 0) - rates[b]) - (p.res[a] - (goal.cost[a] || 0) - rates[a]));
@@ -899,15 +901,27 @@ $('#btnTrade').onclick = () => {
       Object.assign(offer.give, G.emptyRes());
       Object.assign(offer.get, G.emptyRes());
       any.give = 0; any.get = 0; results = null;
-      for (const [r, n] of Object.entries(goal.miss.m)) offer.get[r] = n;
-      // Auto-pick surplus resource(s) to offer in return.
-      let needGive = goal.miss.n;
       const spares = RESOURCES.filter(r => !goal.miss.m[r] && p.res[r] > (goal.cost[r] || 0))
         .sort((a, b) => (p.res[b] - (goal.cost[b] || 0)) - (p.res[a] - (goal.cost[a] || 0)));
+      const spareTotal = spares.reduce((s, r) => s + (p.res[r] - (goal.cost[r] || 0)), 0);
+      // When missing many cards (e.g. city), trade 1-2 at a time so bots are much more likely to accept.
+      let needGet = goal.miss.n > 2 ? Math.min(goal.miss.n, Math.max(1, Math.min(2, spareTotal || 2))) : goal.miss.n;
+      let pickedGet = 0;
+      for (const [r, n] of missEntries) {
+        if (needGet <= 0) break;
+        const take = Math.min(n, needGet);
+        offer.get[r] = take;
+        needGet -= take;
+        pickedGet += take;
+      }
+      let needGive = pickedGet;
       for (const r of spares) {
         if (needGive <= 0) break;
         const take = Math.min(needGive, p.res[r] - (goal.cost[r] || 0));
         if (take > 0) { offer.give[r] = take; needGive -= take; }
+      }
+      if (goal.miss.n > pickedGet) {
+        goalHint = `ขาดสำหรับ${goal.name}ทั้งหมด ${resStr(goal.miss.m)} — จัดขอทีละ ${pickedGet} ชิ้นก่อน บอทจะยอมแลกง่ายกว่า`;
       }
     }
   };
@@ -973,6 +987,7 @@ $('#btnTrade').onclick = () => {
           <div class="tsum-txt">ให้ <b>${giveTxt}</b> ⇄ ขอ <b>${getTxt}</b></div>
           ${giveTot || getTot ? '<button class="btn" data-a="clear" style="min-height:2.4rem;padding:.2rem .7rem">🔄 ล้าง</button>' : ''}
         </div>
+        ${goalHint ? `<p class="done" style="background:#fff4d6;color:#7a5200;font-size:.9rem">${goalHint}</p>` : ''}
         <div class="row end"><button class="btn ok big2" data-a="propose" ${okOffer ? '' : 'disabled'}>📣 เสนอให้ทุกคน</button></div>`;
       if (results) {
         h += `<div class="tres">${results.map(x => {
@@ -995,7 +1010,7 @@ $('#btnTrade').onclick = () => {
     const p = S.players[0];
     if (act === 'close') { closeModal(); return; }
     if (act === 'tab') {
-      tab = d.t; results = null;
+      tab = d.t; results = null; goalHint = '';
       if (tab === 'bank' && !give && tradableNow().length === 1) give = tradableNow()[0];
     }
     if (act !== 'bankgo') done = '';
@@ -1005,7 +1020,7 @@ $('#btnTrade').onclick = () => {
     if (act === 'clear') {
       Object.assign(offer.give, G.emptyRes());
       Object.assign(offer.get, G.emptyRes());
-      any.give = 0; any.get = 0; results = null;
+      any.give = 0; any.get = 0; results = null; goalHint = '';
     }
     if (act === 'bankgo') {
       pushUndo('แลกกับธนาคาร');
