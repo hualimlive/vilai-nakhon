@@ -83,6 +83,25 @@ function canvasTex(w, h, draw) {
   return t;
 }
 
+function blockedTokenTexture() {
+  return canvasTex(256, 256, (c, w, h) => {
+    const cx = w / 2, cy = h / 2, r = w * 0.41;
+    // Slight dark veil so the number remains readable but clearly disabled
+    c.fillStyle = 'rgba(20, 0, 0, 0.28)';
+    c.beginPath(); c.arc(cx, cy, r + 10, 0, Math.PI * 2); c.fill();
+    // White outer halo for high contrast on any terrain
+    c.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    c.lineWidth = 34;
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.moveTo(cx - r * 0.72, cy - r * 0.72); c.lineTo(cx + r * 0.72, cy + r * 0.72); c.stroke();
+    // Bold red prohibited circle + slash
+    c.strokeStyle = '#e52420';
+    c.lineWidth = 22;
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.moveTo(cx - r * 0.72, cy - r * 0.72); c.lineTo(cx + r * 0.72, cy + r * 0.72); c.stroke();
+  });
+}
+
 function tokenTexture(n) {
   return canvasTex(256, 256, (c, w, h) => {
     c.fillStyle = '#fff6df'; c.beginPath(); c.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2); c.fill();
@@ -821,13 +840,35 @@ export class Renderer3D {
 
   placeShade(hid) {
     if (!this.shade) {
-      this.shade = new THREE.Mesh(new THREE.ShapeGeometry(hexShape(0.93)).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
-      this.shade.renderOrder = 2;
+      const g = new THREE.Group();
+      const fill = new THREE.Mesh(
+        new THREE.ShapeGeometry(hexShape(0.95)).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0x1c0505, transparent: true, opacity: 0.46, depthWrite: false }),
+      );
+      fill.position.y = TOP + 0.005;
+      fill.renderOrder = 2;
+
+      const rimMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false });
+      const rim = new THREE.Mesh(hexRing(0.95, 0.83), rimMat);
+      rim.position.y = TOP + 0.012;
+      rim.renderOrder = 4;
+
+      const stamp = new THREE.Mesh(
+        new THREE.CircleGeometry(0.41, 36).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: blockedTokenTexture(), transparent: true, depthWrite: false }),
+      );
+      stamp.position.y = TOP + 0.068;
+      stamp.renderOrder = 6;
+
+      g.add(fill, rim, stamp);
+      this.shade = g;
+      this.shadeRim = rimMat;
+      this.shadeStamp = stamp;
       this.scene.add(this.shade);
     }
     const h = this.board.hexes[hid];
-    this.shade.position.set(h.x, TOP + 0.004, h.y);
+    this.shade.position.set(h.x, 0, h.y);
+    this.shadeStamp.visible = !!h.num;
   }
 
   // ---------- highlights ----------
@@ -959,6 +1000,7 @@ export class Renderer3D {
     }
     const rob = this.objs.get('robber');
     if (rob && !this.anims.some(a => a.obj === rob)) rob.children[0].rotation.y = 0.3 + Math.sin(sec * 0.8) * 0.4;
+    if (this.shadeRim) this.shadeRim.opacity = 0.62 + 0.35 * (0.5 + 0.5 * Math.sin(sec * 4.2));
 
     // one-shot animations
     this.anims = this.anims.filter(a => {

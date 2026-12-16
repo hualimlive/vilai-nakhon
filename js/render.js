@@ -222,7 +222,22 @@ export class Renderer {
 
   drawRobber(c, h) {
     const z = this.size;
-    this.hexPath(c, h, 0.97); c.fillStyle = 'rgba(0,0,0,0.38)'; c.fill();
+    // Darker hex dim + bold red blocked border
+    this.hexPath(c, h, 0.96); c.fillStyle = 'rgba(28,0,0,0.46)'; c.fill();
+    this.hexPath(c, h, 0.91); c.strokeStyle = '#ff3b30'; c.lineWidth = z * 0.11; c.stroke();
+    // Red prohibited stamp over the number token (still lets player read the number underneath)
+    if (h.num) {
+      const [tx, ty] = this.P(h.x, h.y);
+      const r = z * 0.36;
+      c.save();
+      c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = z * 0.12;
+      c.beginPath(); c.arc(tx, ty, r, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.moveTo(tx - r * 0.72, ty - r * 0.72); c.lineTo(tx + r * 0.72, ty + r * 0.72); c.stroke();
+      c.strokeStyle = '#e52420'; c.lineWidth = z * 0.075;
+      c.beginPath(); c.arc(tx, ty, r, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.moveTo(tx - r * 0.72, ty - r * 0.72); c.lineTo(tx + r * 0.72, ty + r * 0.72); c.stroke();
+      c.restore();
+    }
     const [x, y] = this.P(h.x + 0.42, h.y - 0.05);
     c.fillStyle = '#2a2a2a'; c.strokeStyle = '#000'; c.lineWidth = z * 0.03;
     c.beginPath();
