@@ -13,7 +13,7 @@ const DEV = {
   knight: { emo: '🛡️', name: 'ทหาร', desc: 'ย้ายโจรไปช่องอื่น แล้วขโมยของ 1 ชิ้น (ใช้ก่อนทอยเต๋าก็ได้)' },
   vp: { emo: '🏛️', name: 'อนุสาวรีย์', desc: '+1 แต้ม นับให้อัตโนมัติ (คนอื่นมองไม่เห็นจนจบเกม)' },
   roadBuilding: { emo: '🛤️', name: 'สร้างถนนฟรี', desc: 'สร้างถนนฟรี 2 เส้น' },
-  yearOfPlenty: { emo: '🎁', name: 'ปีทอง', desc: 'เลือกรับของ 2 ชิ้นจากธนาคาร' },
+  yearOfPlenty: { emo: '🎁', name: 'รับของฟรี 2 ชิ้น', desc: 'เลือกรับของ 2 ชิ้นจากธนาคาร' },
   monopoly: { emo: '📢', name: 'ผูกขาด', desc: 'เลือกของ 1 ชนิด ทุกคนต้องส่งของชนิดนั้นมาให้ทั้งหมด' },
 };
 const SAVE_KEY = 'vilai-save-v1';
@@ -47,7 +47,25 @@ let undoStack = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms * SPD[settings.speed]));
 const resStr = r => RESOURCES.filter(k => r[k]).map(k => `${EMO[k]}×${r[k]}`).join(' ');
 const costStr = cost => Object.entries(cost).map(([k, n]) => EMO[k].repeat(n)).join('');
-const banner = t => { $('#banner').textContent = t; };
+const banner = t => { clearTimeout(flashT); flashT = null; $('#banner').classList.remove('hint'); $('#banner').textContent = t; };
+let flashT = null;
+/** Short hint in the banner (e.g. why a button can't be used), then the previous text comes back. */
+function flash(t) {
+  const el = $('#banner'), prev = flashT ? el.dataset.prev : el.textContent;
+  clearTimeout(flashT);
+  el.dataset.prev = prev; el.textContent = t; el.classList.add('hint');
+  snd.click();
+  flashT = setTimeout(() => { el.textContent = prev; el.classList.remove('hint'); flashT = null; }, 2600);
+}
+// Event log: what everybody did, so mom can look back. `mine` = it affected her (shown again at her turn).
+let eventLog = [], forMom = [];
+function ev(t, mine = false) {
+  banner(t);
+  eventLog.push(t);
+  if (eventLog.length > 40) eventLog.shift();
+  if (mine) forMom.push(t);
+}
+const isLight = hex => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 200; };
 const myTurn = () => S && S.phase !== 'setup' && S.phase !== 'over' && S.current === 0 && !busy && !mode;
 
 function saveSettings() { localStorage.setItem(SET_KEY, JSON.stringify(settings)); applySettings(); }
@@ -71,11 +89,11 @@ function renderPlayers() {
   $('#players').innerHTML = order.map(pid => {
     const p = S.players[pid];
     const vp = p.isBot ? G.publicVP(S, pid) : G.totalVP(S, pid);
-    const badges = (S.longestRoad === pid ? '<span class="badge">🛣️+2</span>' : '')
-      + (S.largestArmy === pid ? '<span class="badge">⚔️+2</span>' : '');
+    const badges = (S.longestRoad === pid ? '<span class="badge">🛤️ ถนนยาวสุด +2</span>' : '')
+      + (S.largestArmy === pid ? '<span class="badge">🛡️ ทหารมากสุด +2</span>' : '');
     const active = S.current === pid && S.phase !== 'over' ? 'active' : '';
-    return `<div class="pcard ${active}" id="pc${pid}" style="--c:${p.color}">
-      <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}</span><span class="vp">${vp}</span></div>
+    return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" style="--c:${p.color}">
+      <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}${active ? '<span class="now">ตานี้</span>' : ''}</span><span class="vp">${vp}</span></div>
       <div class="sub"><span>📦${G.total(p.res)}</span><span>⭐${p.dev.length}</span><span>🛡️${p.knights}</span><span>🛤️${S.roadLens[pid]}</span>${badges}</div>
     </div>`;
   }).join('');
@@ -86,16 +104,30 @@ function renderStore() {
     `<div class="slot ${p.res[r] ? '' : 'zero'}" id="slot-${r}"><span class="e">${EMO[r]}</span><span class="n">${p.res[r]}</span></div>`,
   ).join('') + `<div class="slot ${p.dev.length ? '' : 'zero'}" id="slot-dev"><span class="e">⭐</span><span class="n">${p.dev.length}</span></div>`;
 }
+let mainLockUntil = 0;  // right after rolling, the same big button becomes "end turn": ignore a habit double-tap
 function updateButtons() {
   const m = $('#btnMain');
   const mt = myTurn();
-  if (S && S.current === 0 && S.phase === 'main') { m.innerHTML = '<span class="i">✅</span>จบตา'; m.classList.add('end'); }
+  if (S && S.current === 0 && S.phase === 'main') { m.innerHTML = '<span class="i">✅</span>จบตาของแม่'; m.classList.add('end'); }
   else { m.innerHTML = '<span class="i">🎲</span>ทอยเต๋า'; m.classList.remove('end'); }
-  m.disabled = !(mt && (S.phase === 'roll' || S.phase === 'main'));
-  $('#btnBuild').disabled = !(mt && S.phase === 'main');
-  $('#btnTrade').disabled = !(mt && S.phase === 'main');
-  $('#btnDev').disabled = !mt;
-  $('#btnUndo').disabled = !(mt && undoStack.length);
+  const off = (el, v) => { el.classList.toggle('off', v); el.setAttribute('aria-disabled', v); };
+  off(m, !(mt && (S.phase === 'roll' || S.phase === 'main')) || Date.now() < mainLockUntil);
+  off($('#btnBuild'), !(mt && S.phase === 'main'));
+  off($('#btnTrade'), !(mt && S.phase === 'main'));
+  off($('#btnDev'), !mt);
+  off($('#btnUndo'), !(mt && undoStack.length));
+}
+/** Why a button can't be used right now (shown when she taps a grey button). */
+function whyNot(btn) {
+  if (!S) return '';
+  if (mode) return 'เลือกจุดบนแผนที่ให้เสร็จก่อนนะ';
+  if (S.phase === 'setup') return 'ตอนนี้วางบ้านกับถนนเริ่มต้นก่อนนะ';
+  if (S.phase === 'over') return 'เกมจบแล้ว — เริ่มเกมใหม่ได้ที่ ⚙️ เมนู';
+  if (S.current !== 0 || busy) return S.current !== 0 ? `รอ ${S.players[S.current].name} เล่นก่อนนะ` : 'รอสักครู่นะ';
+  if (btn === 'undo') return 'ยังไม่มีอะไรให้ย้อน';
+  if (btn === 'main') return 'รอสักครู่นะ';
+  if (S.phase === 'roll') return 'ต้องกด 🎲 ทอยเต๋าก่อนนะ';
+  return '';
 }
 function updateHUD() {
   if (!S) return;
@@ -163,7 +195,7 @@ async function animTrade(a, b, giveA, giveB) {
   await Promise.all(jobs);
   updateHUD();
 }
-function bubble(pid, text, ms = 2800) {
+function bubble(pid, text, ms = 4500) {
   if (!text) return;
   const card = $(`#pc${pid}`);
   if (!card) return;
@@ -209,6 +241,7 @@ function awaitPick(type, cands, cancellable, label) {
     $('#pickbar').classList.remove('hidden');
     $('#right').classList.add('picking');
     $('#picktext').textContent = 'แตะจุดที่กระพริบบนแผนที่';
+    mode.t = 0;
     $('#pickOk').disabled = true;
     $('#pickOk').textContent = `✔ ${label}`;
     $('#pickCancel').classList.toggle('hidden', !cancellable);
@@ -231,13 +264,17 @@ const boardXY = e => { const rc = $('#board').getBoundingClientRect(); return [e
 function boardTap(x, y) {
   if (!mode) return;
   const c = R.pick(x, y, mode.type, mode.cands);
-  if (c === null) return;
+  if (c === null) { $('#picktext').textContent = 'ยังไม่โดน ลองแตะใกล้ ๆ จุดที่กระพริบ'; return; }
+  const now = Date.now();
+  if (mode.sel === c) {  // second tap on the same spot confirms (not an accidental quick double-tap)
+    if (now - mode.t > 450) endPick(c);
+    return;
+  }
   snd.click();
-  if (mode.sel === c) { endPick(c); return; } // second tap on the same spot confirms
-  mode.sel = c;
+  mode.sel = c; mode.t = now;
   R.setSelected(mode.type, c, S.players[S.current].color);
   $('#pickOk').disabled = false;
-  $('#picktext').textContent = 'แตะซ้ำที่เดิม หรือกดยืนยัน';
+  $('#picktext').textContent = 'แตะจุดเดิมอีกครั้ง หรือกดปุ่ม ✔ สีเขียว';
 }
 function pinchInfo() {
   const [a, b] = [...touches.values()];
@@ -299,6 +336,11 @@ function openModal(html, onClick) {
   };
   $('#modal').classList.remove('hidden');
 }
+$('#modal').addEventListener('click', e => {
+  if (e.target !== $('#modal')) return;
+  const c = $('#modalCard [data-a="close"]');
+  if (c) c.click();
+});
 function closeModal() {
   $('#modal').classList.add('hidden');
   $('#modalCard').innerHTML = '';
@@ -350,7 +392,8 @@ async function setupTurn() {
   }
   let e;
   if (p.isBot) {
-    await sleep(500);
+    banner(`${p.avatar} ${p.name} กำลังวางถนน...`);
+    await sleep(600);
     e = AI.chooseSetupRoad(S, pid);
   } else {
     banner('วางถนนติดกับบ้านที่เพิ่งสร้าง');
@@ -363,12 +406,19 @@ async function setupTurn() {
   await sleep(300);
 }
 
-function humanTurn() {
+async function humanTurn() {
+  if (S.pendingSeven) { busy = true; updateHUD(); await handleSeven(0); delete S.pendingSeven; busy = false; save(); }
   return new Promise(res => {
     humanResolve = res;
     snd.turn();
+    if (S.phase === 'roll') $('#dice').classList.add('hidden');  // old dice belong to the last player
     banner(S.phase === 'roll' ? '🌸 ตาของแม่ — กด 🎲 ทอยเต๋า' : '🌸 ตาของแม่ — สร้าง แลก หรือกด ✅ จบตา');
     updateHUD();
+    if (forMom.length) {
+      const lines = forMom.splice(0);
+      openModal(`<h2>📜 ระหว่างที่แม่รอ</h2>${lines.map(t => `<p class="res-line">• ${t}</p>`).join('')}
+        <div class="row end"><button class="btn ok big2" data-a="ok">ตกลง</button></div>`, () => closeModal());
+    }
   });
 }
 function finishHumanTurn() {
@@ -388,19 +438,29 @@ async function doRoll(pid) {
   snd.dice();
   await animDice(d);
   const sum = G.applyRoll(S, d);
+  // The roll is final: save it straight away so closing the app can never give a re-roll.
+  S.phase = 'main';
   if (sum === 7) {
-    banner(`${p.name} ทอยได้ 7 — โจรมาแล้ว! 🦹`);
+    S.pendingSeven = true;
+    save();
+    ev(`${p.name} ทอยได้ 7 — โจรมาแล้ว! 🦹`);
     snd.bad();
     await sleep(800);
     await handleSeven(pid);
+    delete S.pendingSeven;
   } else {
     R.glowHexes(S.board.hexes.filter(h => h.num === sum).map(h => h.id));
     const gains = G.produce(S, sum);
+    save();
     const blocked = S.board.hexes[S.robber].num === sum;
-    banner(`${p.name} ทอยได้ ${sum}${blocked ? ' (ช่องที่มีโจรไม่ได้ของ)' : ''}${gains.length ? '' : ' — ไม่มีใครได้ของ'}`);
-    if (gains.length) await animateGains(gains); else await sleep(600);
+    const mine = G.emptyRes();
+    for (const g of gains) if (g.pid === 0) mine[g.res] += g.n;
+    const momGot = G.total(mine) ? ` — แม่ได้ ${resStr(mine)}` : '';
+    ev(`${p.name} ทอยได้ ${sum}${blocked ? ' (ช่องที่มีโจรไม่ได้ของ)' : ''}${gains.length ? momGot : ' — ไม่มีใครได้ของ'}`);
+    if (gains.length) await animateGains(gains);
+    await sleep(pid === 0 ? 300 : 1300);
   }
-  S.phase = 'main';
+  save();
   updateHUD();
 }
 
@@ -411,6 +471,7 @@ async function handleSeven(pid) {
     if (p.isBot) {
       G.discard(S, p.id, AI.chooseDiscard(S, p.id, n));
       bubble(p.id, `ของเยอะเกิน ต้องทิ้ง ${n} ชิ้น 😢`);
+      eventLog.push(`${p.name} ทิ้งของ ${n} ชิ้น`);
       updateHUD();
       await sleep(600);
     } else {
@@ -437,7 +498,14 @@ async function moveRobber(pid) {
   snd.bad();
   updateHUD();
   const victims = G.robberVictims(S, pid, hex);
-  if (p.isBot) bubble(pid, AI.say(p.personality, 'robber'));
+  if (p.isBot) {
+    bubble(pid, AI.say(p.personality, 'robber'));
+    const h = S.board.hexes[hex];
+    const momHere = h.verts.some(v => S.vOwner[v] && S.vOwner[v].p === 0);
+    R.glowHexes([hex]);
+    ev(`🦹 ${p.name} ส่งโจรไปช่อง ${h.num || 'ทะเลทราย'}${momHere ? ' ที่ติดบ้านแม่' : ''}`, momHere);
+    await sleep(2000);
+  }
   if (!victims.length) { await sleep(500); return; }
   let v;
   if (p.isBot) v = AI.chooseVictim(S, pid, victims);
@@ -446,9 +514,9 @@ async function moveRobber(pid) {
   if (!r) return;
   const seen = pid === 0 || v === 0; // only reveal what was stolen to the people involved
   await fly(seen ? EMO[r] : '❔', posFor(v, r), posFor(pid, r));
-  if (v === 0) banner(`${p.name} ขโมย ${EMO[r]} ${RN[r]} ของแม่ไป`);
-  else if (pid === 0) banner(`แม่ได้ ${EMO[r]} ${RN[r]} จาก ${S.players[v].name}`);
-  else banner(`${p.name} ขโมยของ 1 ชิ้นจาก ${S.players[v].name}`);
+  if (v === 0) ev(`🦹 ${p.name} ขโมย ${EMO[r]} ${RN[r]} ของแม่ไป 1 ชิ้น`, true);
+  else if (pid === 0) ev(`แม่ได้ ${EMO[r]} ${RN[r]} จาก ${S.players[v].name}`);
+  else ev(`${p.name} ขโมยของ 1 ชิ้นจาก ${S.players[v].name}`);
   updateHUD();
   if (pid === 0) pulse(`#slot-${r}`);
 }
@@ -457,7 +525,7 @@ async function playDev(pid, a) {
   const p = S.players[pid];
   if (!G.useDev(S, pid, a.card)) return false;
   const info = DEV[a.card];
-  banner(`${p.name} ใช้ ${info.emo} ${info.name}`);
+  ev(`${p.name} ใช้ ${info.emo} ${info.name}`);
   if (p.isBot) bubble(pid, `${info.emo} ${info.name}!`);
   snd.coin();
   updateHUD();
@@ -478,7 +546,8 @@ async function playDev(pid, a) {
       for (let i = 0; i < t.n; i++) jobs.push(fly(EMO[a.res], cardPos(t.from), posFor(pid, a.res), (k++) * 90));
     }
     await Promise.all(jobs);
-    banner(`${p.name} ผูกขาด ${EMO[a.res]} ${RN[a.res]} ได้ทั้งหมด ${sum} ชิ้น`);
+    const fromMom = (taken.find(t => t.from === 0) || {}).n || 0;
+    ev(`${p.name} ผูกขาด ${EMO[a.res]} ${RN[a.res]} ได้ทั้งหมด ${sum} ชิ้น${fromMom ? ` (เอาจากแม่ ${fromMom} ชิ้น)` : ''}`, fromMom > 0 && pid !== 0);
   }
   updateHUD();
   return true;
@@ -489,8 +558,7 @@ async function humanFreeRoads() {
     const cands = G.legalRoads(S, 0);
     if (!cands.length) break;
     banner(`🛤️ สร้างถนนฟรี (เหลือ ${S.freeRoads} เส้น)`);
-    const e = await awaitPick('road', cands, true, 'สร้างถนน');
-    if (e === null) break;
+    const e = await awaitPick('road', cands, false, 'สร้างถนน');
     G.buildRoad(S, 0, e, true);
     S.freeRoads--;
     snd.build();
@@ -506,9 +574,11 @@ async function botTurn(pid) {
   busy = true;
   updateHUD();
   banner(`${p.avatar} ตาของ ${p.name}`);
-  await sleep(700);
-  if (AI.preRollKnight(S, pid)) await playDev(pid, { card: 'knight' });
-  await doRoll(pid);
+  await sleep(1100);
+  if (S.phase === 'roll') {
+    if (AI.preRollKnight(S, pid)) await playDev(pid, { card: 'knight' });
+    await doRoll(pid);
+  } else if (S.pendingSeven) { await handleSeven(pid); delete S.pendingSeven; save(); }  // resumed mid-turn
   for (let i = 0; i < 16 && S === game && S.phase !== 'over'; i++) {
     const a = AI.chooseAction(S, pid);
     if (!a) break;
@@ -528,12 +598,12 @@ async function execBotAction(pid, a) {
     case 'city':
       if (!G.canAfford(p, G.COST.city) || !G.legalCities(S, pid).includes(a.v)) return false;
       G.buildCity(S, pid, a.v); snd.build();
-      banner(`${p.name} อัปเกรดบ้านเป็นเมือง 🏰`);
+      ev(`${p.name} อัปเกรดบ้านเป็นเมือง 🏰`);
       break;
     case 'settlement':
       if (!G.canAfford(p, G.COST.settlement) || !G.legalSettlements(S, pid).includes(a.v)) return false;
       G.buildSettlement(S, pid, a.v); snd.build();
-      banner(`${p.name} สร้างบ้านใหม่ 🏠`);
+      ev(`${p.name} สร้างบ้านใหม่ 🏠`);
       break;
     case 'road':
       if (!G.legalRoads(S, pid).includes(a.e)) return false;
@@ -545,18 +615,19 @@ async function execBotAction(pid, a) {
         G.buildRoad(S, pid, a.e);
       }
       snd.build();
-      banner(`${p.name} สร้างถนน`);
+      ev(`${p.name} สร้างถนน`);
       break;
     case 'dev':
       if (!G.canAfford(p, G.COST.dev) || !S.devDeck.length) return false;
       G.buyDev(S, pid); snd.coin();
-      banner(`${p.name} ซื้อของพิเศษ ⭐`);
+      ev(`${p.name} ซื้อของพิเศษ ⭐`);
       break;
     case 'bank': {
       const rate = G.tradeRates(S, pid)[a.give];
       if (!G.bankTrade(S, pid, a.give, a.get)) return false;
       S.botBankTrades++;
       bubble(pid, `แลกธนาคาร ${EMO[a.give]}×${rate} → ${EMO[a.get]}`);
+      eventLog.push(`${p.name} แลกกับธนาคาร ${EMO[a.give]}×${rate} → ${EMO[a.get]}`);
       snd.coin();
       break;
     }
@@ -570,7 +641,7 @@ async function execBotAction(pid, a) {
       return false;
   }
   updateHUD();
-  await sleep(700);
+  await sleep(1500);  // long enough to read the banner
   return true;
 }
 
@@ -591,7 +662,7 @@ async function botOffer(pid, a) {
     }
     if (yes) {
       G.playerTrade(S, pid, o, a.give, a.get);
-      banner(`${p.name} แลกของกับ ${op.name}`);
+      ev(`${p.name} ให้ ${resStr(a.give)} แลก ${resStr(a.get)} กับ ${o === 0 ? 'แม่' : op.name}`);
       await animTrade(pid, o, a.give, a.get);
       return;
     }
@@ -602,32 +673,48 @@ async function botOffer(pid, a) {
 // ---------- human buttons ----------
 $('#btnMain').onclick = async () => {
   snd.ensure();
-  if (!myTurn()) return;
+  if (!myTurn() || $('#btnMain').classList.contains('off')) return;
   if (S.phase === 'roll') {
     busy = true;
     undoStack = [];
     updateHUD();
     await doRoll(0);
     busy = false;
+    mainLockUntil = Date.now() + 1200;
+    setTimeout(updateButtons, 1250);
     updateHUD();
     save();
-    if (S.phase === 'main') banner('🌸 สร้าง แลก หรือกด ✅ จบตา');
+    if (S.phase === 'main') {
+      const shown = $('#banner').textContent;
+      setTimeout(() => { if ($('#banner').textContent === shown && myTurn()) banner('🌸 สร้าง แลก หรือกด ✅ จบตา'); }, 2500);
+    }
   } else if (S.phase === 'main') {
-    undoStack = [];
-    G.endTurn(S);
-    finishHumanTurn();
+    const p = S.players[0];
+    const can = [];
+    if (G.canAfford(p, G.COST.city) && G.legalCities(S, 0).length && p.citiesLeft) can.push('🏰 เมือง');
+    if (G.canAfford(p, G.COST.settlement) && G.legalSettlements(S, 0).length && p.settlementsLeft) can.push('🏠 บ้าน');
+    const end = () => { undoStack = []; G.endTurn(S); finishHumanTurn(); };
+    if (!can.length) { end(); return; }
+    openModal(`<h2>แม่ยังสร้าง ${can.join(' หรือ ')} ได้อยู่นะ</h2><p>จะจบตาเลยไหม?</p>
+      <div class="row end gap"><button class="btn big2" data-a="no">✖ ยังก่อน</button><button class="btn ok big2" data-a="yes">✔ จบตา</button></div>`,
+    act => { closeModal(); if (act === 'yes') end(); });
   }
 };
+$('#btnMain').addEventListener('click', () => { const w = $('#btnMain').classList.contains('off') && whyNot('main'); if (w) flash(w); });
+for (const [id, k] of [['#btnBuild', 'build'], ['#btnTrade', 'trade'], ['#btnDev', 'dev'], ['#btnUndo', 'undo']]) {
+  $(id).addEventListener('click', () => { if ($(id).classList.contains('off')) { const w = whyNot(k); if (w) flash(w); } });
+}
 $('#btnUndo').onclick = () => {
   if (!myTurn() || !undoStack.length) return;
-  Object.assign(S, JSON.parse(undoStack.pop()));
+  const u = undoStack.pop();
+  Object.assign(S, JSON.parse(u.s));
   R.setState(S);
-  banner('↩️ ย้อนกลับแล้ว');
+  banner(`↩️ ย้อนแล้ว: ${u.label}`);
   updateHUD();
   save();
 };
-function pushUndo() {
-  undoStack.push(JSON.stringify(S));
+function pushUndo(label) {
+  undoStack.push({ s: JSON.stringify(S), label });
   if (undoStack.length > 10) undoStack.shift();
 }
 
@@ -648,12 +735,12 @@ $('#btnBuild').onclick = () => {
     }).join(' ');
     let why = '';
     if (!o.left) why = 'หมดแล้ว';
-    else if (!o.spots) why = o.k === 'city' ? 'ต้องมีบ้านก่อน' : 'ไม่มีที่ว่างให้สร้าง';
-    else if (miss.n) why = `ขาด ${resStr(miss.m)}`;
+    else if (!o.spots) why = o.k === 'city' ? 'ต้องมีบ้านก่อน' : o.k === 'settlement' ? 'ต้องต่อถนนออกไปก่อน' : 'ไม่มีที่ว่างให้สร้าง';
+    if (o.left && miss.n) why = why ? `${why} · ขาด ${resStr(miss.m)}` : `ขาด ${resStr(miss.m)}`;
     return `<button class="choice" data-a="build" data-k="${o.k}" ${why ? 'disabled' : ''}>
       <span class="e">${o.emo}</span><span style="flex:1">${o.name}<br><span class="res-line">${costHtml}</span></span>
       <span class="why">${why}</span></button>`;
-  }).join('')}<div class="row end"><button class="btn" data-a="close">ปิด</button></div>`;
+  }).join('')}<div class="row end"><button class="btn" data-a="close">✖ ปิด</button></div>`;
   openModal(html, (act, d) => {
     if (act === 'close') closeModal();
     if (act === 'build') { closeModal(); humanBuild(d.k); }
@@ -678,7 +765,7 @@ async function humanBuild(k) {
   banner(k === 'road' ? 'แตะเส้นที่จะสร้างถนน' : k === 'settlement' ? 'แตะจุดที่จะสร้างบ้าน' : 'แตะบ้านที่จะอัปเกรดเป็นเมือง');
   const id = await awaitPick(k, cands, true, k === 'road' ? 'สร้างถนน' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
   if (id === null) { banner('🌸 สร้าง แลก หรือกด ✅ จบตา'); updateHUD(); return; }
-  pushUndo();
+  pushUndo(k === 'road' ? 'สร้างถนน' : k === 'settlement' ? 'สร้างบ้าน' : 'สร้างเมือง');
   if (k === 'road') G.buildRoad(S, 0, id);
   else if (k === 'settlement') G.buildSettlement(S, 0, id);
   else G.buildCity(S, 0, id);
@@ -689,21 +776,22 @@ async function humanBuild(k) {
 
 $('#btnTrade').onclick = () => {
   if (!myTurn() || S.phase !== 'main') return;
-  let tab = 'bank', give = null, get = null, results = null;
+  let tab = 'bank', give = null, get = null, results = null, done = '';
   const offer = { give: G.emptyRes(), get: G.emptyRes() };
   const render = () => {
     const p = S.players[0];
     const rates = G.tradeRates(S, 0);
-    let h = `<div class="row"><h2 style="margin:0;flex:1">🤝 แลกของ</h2><button class="btn" data-a="close">ปิด</button></div>
+    let h = `<div class="row"><h2 style="margin:0;flex:1">🤝 แลกของ</h2><button class="btn" data-a="close">✖ ปิด</button></div>
       <div class="row"><button class="opt ${tab === 'bank' ? 'sel' : ''}" data-a="tab" data-t="bank">🏦 ธนาคาร / ท่าเรือ</button>
       <button class="opt ${tab === 'p' ? 'sel' : ''}" data-a="tab" data-t="p">👥 แลกกับคนอื่น</button></div>`;
     if (tab === 'bank') {
-      h += `<div class="lbl">แม่ให้ (ตัวเลข = ต้องให้กี่ชิ้น แลกได้ 1 ชิ้น)</div><div class="row">${RESOURCES.map(r =>
-        `<button class="opt ${give === r ? 'sel' : ''}" data-a="give" data-r="${r}" ${p.res[r] < rates[r] ? 'disabled' : ''}>${EMO[r]} ${rates[r]}:1<br><small>มี ${p.res[r]}</small></button>`).join('')}</div>
-        <div class="lbl">แม่ได้</div><div class="row">${RESOURCES.map(r =>
+      h += `<div class="lbl">1. เลือกของที่แม่จะให้</div><div class="row">${RESOURCES.map(r =>
+        `<button class="opt ${give === r ? 'sel' : ''}" data-a="give" data-r="${r}" ${p.res[r] < rates[r] ? 'disabled' : ''}>${EMO[r]} ให้ ${rates[r]} ได้ 1<br><small>มี ${p.res[r]}${p.res[r] < rates[r] ? ` (ต้องมี ${rates[r]})` : ''}</small></button>`).join('')}</div>
+        <div class="lbl">2. เลือกของที่แม่อยากได้</div><div class="row">${RESOURCES.map(r =>
         `<button class="opt ${get === r ? 'sel' : ''}" data-a="get" data-r="${r}" ${r === give || S.bank[r] < 1 ? 'disabled' : ''}>${EMO[r]}<br><small>${RN[r]}</small></button>`).join('')}</div>
         <div class="row end"><button class="btn ok big2" data-a="bankgo" ${give && get && give !== get && p.res[give] >= rates[give] ? '' : 'disabled'}>
-        แลก ${give ? EMO[give].repeat(rates[give]) : '…'} → ${get ? EMO[get] : '…'}</button></div>`;
+        แลก ${give ? EMO[give].repeat(rates[give]) : '…'} → ${get ? EMO[get] : '…'}</button></div>
+        ${done ? `<p class="done">${done}</p>` : ''}`;
     } else {
       const okOffer = G.total(offer.give) > 0 && G.total(offer.get) > 0 && RESOURCES.every(r => !(offer.give[r] && offer.get[r]));
       h += `<div class="lbl">แม่ให้</div><div class="row">${RESOURCES.map(r => stepper(r, offer.give[r], { max: p.res[r], note: `มี ${p.res[r]}` }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="give"')).join('')}</div>
@@ -714,9 +802,11 @@ $('#btnTrade').onclick = () => {
           const b = S.players[x.pid];
           let btn = '';
           if (x.ok) btn = `<button class="btn ok" data-a="deal" data-p="${x.pid}">แลกกับ${b.name}</button>`;
-          else if (x.counter) btn = `<button class="btn warn" data-a="counter" data-p="${x.pid}">ตกลง: ให้ ${resStr(x.counter.botGets)} ได้ ${resStr(x.counter.botGives)}</button>`;
+          else if (x.counter) btn = `<button class="btn warn" data-a="counter" data-p="${x.pid}">${b.name}ขอเปลี่ยน: แม่ให้ ${resStr(x.counter.botGets)} · แม่ได้ ${resStr(x.counter.botGives)} — ตกลง</button>`;
           return `<div class="row"><span style="font-size:1.4rem">${b.avatar}</span><b>${b.name}:</b> “${x.line}” ${btn}</div>`;
         }).join('');
+        if (!results.some(x => x.ok || x.counter)) h += '<p class="done">ไม่มีใครรับ ลองขอให้น้อยลง หรือแลกกับธนาคาร</p>';
+        h += '<div class="row end"><button class="btn" data-a="close">✖ ปิด</button></div>';
       }
     }
     return h;
@@ -726,11 +816,14 @@ $('#btnTrade').onclick = () => {
     const p = S.players[0];
     if (act === 'close') { closeModal(); return; }
     if (act === 'tab') { tab = d.t; results = null; }
+    if (act !== 'bankgo') done = '';
     if (act === 'give') { give = d.r; if (get === give) get = null; }
     if (act === 'get') get = d.r;
     if (act === 'bankgo') {
-      pushUndo();
+      pushUndo('แลกกับธนาคาร');
+      const rate = G.tradeRates(S, 0)[give];
       if (G.bankTrade(S, 0, give, get)) {
+        done = `✔ แลกแล้ว: ให้ ${EMO[give].repeat(rate)} ได้ ${EMO[get]} 1 ชิ้น`;
         snd.coin();
         updateHUD();
         pulse(`#slot-${get}`);
@@ -756,6 +849,7 @@ $('#btnTrade').onclick = () => {
       const getH = act === 'deal' ? offer.get : x.counter.botGives;
       if (!G.playerTrade(S, 0, bid, giveH, getH)) return;
       undoStack = [];
+      eventLog.push(`แม่ให้ ${resStr(giveH)} แลก ${resStr(getH)} กับ ${S.players[bid].name}`);
       closeModal();
       bubble(bid, AI.say(S.players[bid].personality, 'accept'));
       await animTrade(0, bid, giveH, getH);
@@ -776,8 +870,11 @@ $('#btnDev').onclick = () => {
     for (const c of p.dev) counts[c.type] = (counts[c.type] || 0) + 1;
     const playable = new Set(G.playableDev(S, 0).map(c => c.type));
     const canBuy = S.phase === 'main' && G.canAfford(p, G.COST.dev) && S.devDeck.length > 0;
-    let h = `<div class="row"><h2 style="margin:0;flex:1">⭐ ของพิเศษ</h2><button class="btn" data-a="close">ปิด</button></div>`;
-    if (S.phase === 'main') h += `<div class="row"><button class="btn ok" data-a="buy" ${canBuy ? '' : 'disabled'}>ซื้อ 1 ชิ้น ${costStr(G.COST.dev)}</button><small>เหลือในกอง ${S.devDeck.length}</small></div>`;
+    let h = `<div class="row"><h2 style="margin:0;flex:1">⭐ ของพิเศษ</h2><button class="btn" data-a="close">✖ ปิด</button></div>`;
+    const miss = G.missing(p, G.COST.dev);
+    if (S.phase === 'main') h += `<div class="row"><button class="btn ok" data-a="buy" ${canBuy ? '' : 'disabled'}>ซื้อ 1 ชิ้น ${costStr(G.COST.dev)}</button>
+      ${!S.devDeck.length ? '<span class="why">หมดกองแล้ว</span>' : miss.n ? `<span class="why">ขาด ${resStr(miss.m)}</span>` : ''}<small>เหลือในกอง ${S.devDeck.length}</small></div>`;
+    else h += '<p class="done">ทอยเต๋าก่อน ถึงจะซื้อได้ (ใช้ 🛡️ ทหาร ก่อนทอยได้)</p>';
     if (!p.dev.length) h += '<p>แม่ยังไม่มีของพิเศษ</p>';
     for (const [t, n] of Object.entries(counts)) {
       const info = DEV[t];
@@ -795,8 +892,9 @@ $('#btnDev').onclick = () => {
     if (act === 'use') {
       closeModal();
       const a = { card: d.t };
-      if (d.t === 'yearOfPlenty') a.res = await pickResModal('🎁 ปีทอง: เลือกของ 2 ชิ้น', 2);
-      if (d.t === 'monopoly') a.res = (await pickResModal('📢 ผูกขาด: เลือกของ 1 ชนิด', 1))[0];
+      if (d.t === 'yearOfPlenty') a.res = await pickResModal('🎁 รับของฟรี: เลือกของ 2 ชิ้น', 2);
+      if (d.t === 'monopoly') { const l = await pickResModal('📢 ผูกขาด: เลือกของ 1 ชนิด', 1); a.res = l && l[0]; }
+      if ((d.t === 'yearOfPlenty' || d.t === 'monopoly') && !a.res) return;  // backed out: the card is not used
       undoStack = [];
       busy = true;
       updateHUD();
@@ -819,13 +917,15 @@ function discardModal(n) {
     const sel = G.emptyRes();
     const render = () => {
       const t = G.total(sel);
-      return `<h2>🦹 โจรมา! แม่มีของเกิน 7 ชิ้น ต้องทิ้ง ${n} ชิ้น</h2>
-        <div class="row">${RESOURCES.map(r => stepper(r, sel[r], { max: p.res[r], note: `มี ${p.res[r]}` })).join('')}</div>
-        <div class="row end"><b>เลือกแล้ว ${t}/${n}</b><button class="btn ok big2" data-a="ok" ${t === n ? '' : 'disabled'}>ทิ้ง</button></div>`;
+      return `<h2>🦹 โจรมา! ต้องทิ้งของ ${n} ชิ้น</h2>
+        <div class="row"><button class="btn" data-a="auto">🤖 ช่วยเลือกให้</button><small>เลือกเองหรือแก้ทีหลังได้</small></div>
+        <div class="row">${RESOURCES.map(r => stepper(r, sel[r], { max: Math.min(p.res[r], sel[r] + n - t), note: `มี ${p.res[r]}` })).join('')}</div>
+        <div class="row end"><b>เลือกแล้ว ${t}/${n}</b><button class="btn ok big2" data-a="ok" ${t === n ? '' : 'disabled'}>ทิ้งของ ${n} ชิ้น</button></div>`;
     };
     const handler = (act, d) => {
       if (act === 'plus' && G.total(sel) < n) sel[d.r]++;
       if (act === 'minus') sel[d.r] = Math.max(0, sel[d.r] - 1);
+      if (act === 'auto') Object.assign(sel, G.emptyRes(), AI.chooseDiscard(S, 0, n));
       if (act === 'ok') { closeModal(); res(sel); return; }
       openModal(render(), handler);
     };
@@ -836,7 +936,7 @@ function victimModal(victims) {
   return new Promise(res => {
     openModal(`<h2>จะขโมยจากใคร</h2>${victims.map(v => {
       const p = S.players[v];
-      return `<button class="choice" data-a="v" data-p="${v}"><span class="e">${p.avatar}</span>${p.name}<span style="flex:1"></span>📦 ${G.total(p.res)} ชิ้น</button>`;
+      return `<button class="choice" data-a="v" data-p="${v}" style="border-left:.6rem solid ${p.color}"><span class="e">${avImg(avKey(p), p.avatar)}</span>${p.name} (${G.publicVP(S, v)} แต้ม)<span style="flex:1"></span>📦 ${G.total(p.res)} ชิ้น</button>`;
     }).join('')}`, (act, d) => { closeModal(); res(+d.p); });
   });
 }
@@ -845,8 +945,9 @@ function pickResModal(title, n) {
     const sel = G.emptyRes();
     const render = () => `<h2>${title}</h2>
       <div class="row">${RESOURCES.map(r => stepper(r, sel[r], { max: n === 1 ? 1 : Math.min(n, S.bank[r]) })).join('')}</div>
-      <div class="row end"><button class="btn ok big2" data-a="ok" ${G.total(sel) === n ? '' : 'disabled'}>ตกลง</button></div>`;
+      <div class="row end gap"><button class="btn big2" data-a="back">↩️ กลับ</button><button class="btn ok big2" data-a="ok" ${G.total(sel) === n ? '' : 'disabled'}>ตกลง</button></div>`;
     const handler = (act, d) => {
+      if (act === 'back') { closeModal(); res(null); return; }
       if (act === 'plus' && G.total(sel) < n) sel[d.r]++;
       if (act === 'minus') sel[d.r] = Math.max(0, sel[d.r] - 1);
       if (act === 'ok') {
@@ -866,8 +967,8 @@ function botOfferModal(pid, a) {
     const p = S.players[pid];
     openModal(`<h2>${p.avatar} ${p.name} ขอแลกของกับแม่</h2>
       <p class="res-line">${p.name}ให้แม่: <b>${resStr(a.give)}</b></p>
-      <p class="res-line">แม่ให้${p.name}: <b>${resStr(a.get)}</b></p>
-      <div class="row end"><button class="btn" data-a="no">✖ ไม่แลก</button><button class="btn ok big2" data-a="yes">✔ แลก</button></div>`,
+      <p class="res-line">แม่ให้${p.name}: <b>${resStr(a.get)}</b> <small>(แม่มี ${RESOURCES.filter(r => a.get[r]).map(r => `${EMO[r]}${S.players[0].res[r]}`).join(' ')})</small></p>
+      <div class="row end gap"><button class="btn big2" data-a="no">✖ ไม่แลก</button><button class="btn ok big2" data-a="yes">✔ แลก</button></div>`,
     act => { closeModal(); res(act === 'yes'); });
   });
 }
@@ -884,25 +985,31 @@ function openStats() {
     bars += `<div class="bar"><div class="act" style="height:${a}%"></div><div class="exp" style="bottom:${e}%"></div>
       <div class="cnt" style="bottom:calc(${a}% + 2px)">${st[s]}</div><label>${s}</label></div>`;
   }
-  openModal(`<div class="row"><h2 style="margin:0;flex:1">📊 สถิติลูกเต๋า (ทอย ${n} ครั้ง)</h2><button class="btn" data-a="close">ปิด</button></div>
+  openModal(`<div class="row"><h2 style="margin:0;flex:1">📊 สถิติลูกเต๋า (ทอย ${n} ครั้ง)</h2><button class="btn" data-a="close">✖ ปิด</button></div>
     <div class="bars">${bars}</div>
     <p>🟩 แท่งเขียว = ออกจริง &nbsp; <span style="color:#c62828">- - -</span> เส้นประแดง = ค่าที่ควรออกตามทฤษฎี</p>
-    <p><small>ลูกเต๋าใช้ระบบสุ่มของเครื่อง ไม่มีโค้ดส่วนไหนรู้ว่าใครกำลังนำหรือแพ้ บอทจึงโกงลูกเต๋าไม่ได้
-    ${S.settings.diceDeck ? 'เกมนี้ใช้ "สำรับเต๋า" — ทุกผลลัพธ์ออกครบ 36 แบบก่อนสับใหม่' : 'ทอยน้อยครั้งอาจเบี่ยงจากเส้นประได้บ้าง ทอยมากขึ้นจะเข้าใกล้เส้นประเอง'}</small></p>`,
+    <p>ลูกเต๋าสุ่มจริง ไม่มีใครโกงได้ ${S.settings.diceDeck ? '(แบบเรียงสำรับ: ทุกเลขออกครบตามสัดส่วน)' : 'ทอยยิ่งมาก ยิ่งใกล้เส้นประ'}</p>`,
   () => closeModal());
 }
 
+function openLog() {
+  openModal(`<div class="row"><h2 style="margin:0;flex:1">📜 เกิดอะไรขึ้นบ้าง</h2><button class="btn" data-a="close">✖ ปิด</button></div>
+    ${eventLog.slice().reverse().map((t, i) => `<p class="res-line${i ? '' : ' done'}">• ${t}</p>`).join('')}`, () => closeModal());
+}
+
 function openMenu() {
-  const render = () => `<div class="row"><h2 style="margin:0;flex:1">⚙️ เมนู</h2><button class="btn" data-a="close">ปิด</button></div>
+  const render = () => `<div class="row"><h2 style="margin:0;flex:1">⚙️ เมนู</h2><button class="btn" data-a="close">✖ ปิด</button></div>
+    ${S && eventLog.length ? '<div class="row"><button class="btn big2" data-a="log">📜 เกิดอะไรขึ้นบ้าง</button></div>' : ''}
     <div class="lbl">ขนาดตัวหนังสือ</div><div class="row">
-      ${[[1, 'ก ปกติ'], [1.1, 'ก ใหญ่'], [1.22, 'ก ใหญ่มาก']].map(([v, t]) => `<button class="opt ${settings.ts === v ? 'sel' : ''}" data-a="ts" data-v="${v}">${t}</button>`).join('')}</div>
+      ${[[1, 'ก เล็ก'], [1.1, 'ก กลาง'], [1.22, 'ก ใหญ่']].map(([v, t]) => `<button class="opt ${settings.ts === v ? 'sel' : ''}" data-a="ts" data-v="${v}" style="font-size:${(v / settings.ts).toFixed(3)}rem">${t}</button>`).join('')}</div>
     <div class="lbl">เสียง</div><div class="row">
       <button class="opt ${settings.music ? 'sel' : ''}" data-a="music">🎵 เพลง ${settings.music ? 'เปิด' : 'ปิด'}</button>
       <button class="opt ${settings.sfx ? 'sel' : ''}" data-a="sfx">🔔 เสียงประกอบ ${settings.sfx ? 'เปิด' : 'ปิด'}</button></div>
     <div class="lbl">ภาพกระดาน</div><div class="row">
-      <button class="opt ${settings.g3d !== false ? 'sel' : ''}" data-a="g3d" data-v="1">✨ 3D การ์ตูน</button>
-      <button class="opt ${settings.g3d === false ? 'sel' : ''}" data-a="g3d" data-v="0">🗺️ 2D เรียบง่าย<br><small>ประหยัดแบต</small></button></div>
-    <div class="lbl">ความเร็วบอท</div><div class="row">
+      <button class="opt ${settings.g3d !== false ? 'sel' : ''}" data-a="g3d" data-v="1" ${busy ? 'disabled' : ''}>✨ ภาพนูนสวย</button>
+      <button class="opt ${settings.g3d === false ? 'sel' : ''}" data-a="g3d" data-v="0" ${busy ? 'disabled' : ''}>🗺️ ภาพแบน<br><small>ประหยัดแบต</small></button></div>
+    ${busy ? '<p><small>เปลี่ยนภาพได้ตอนเป็นตาของแม่</small></p>' : ''}
+    <div class="lbl">ความเร็วคู่แข่ง</div><div class="row">
       ${[['slow', 'ช้า'], ['normal', 'ปกติ'], ['fast', 'เร็ว']].map(([v, t]) => `<button class="opt ${settings.speed === v ? 'sel' : ''}" data-a="speed" data-v="${v}">${t}</button>`).join('')}</div>
     <div class="row">${S ? '<button class="btn" data-a="stats">📊 สถิติลูกเต๋า</button>' : ''}
       <button class="btn warn" data-a="new" ${S && S.phase !== 'over' && !myTurn() ? 'disabled' : ''}>🆕 เกมใหม่</button></div>
@@ -921,6 +1028,7 @@ function openMenu() {
       return;
     }
     if (act === 'stats') { openStats(); return; }
+    if (act === 'log') { openLog(); return; }
     if (act === 'new') { showStart(true); return; }
     saveSettings();
     snd.ensure();
@@ -942,7 +1050,7 @@ function showStart(fromMenu = false) {
       ${Object.entries(DIFF).map(([k, t]) => `<button class="opt ${settings.difficulty === k ? 'sel' : ''}" data-a="diff" data-v="${k}">${t}</button>`).join('')}</div>
     <div class="lbl">ลูกเต๋า</div><div class="row">
       <button class="opt ${!settings.diceDeck ? 'sel' : ''}" data-a="dice" data-v="0">🎲 ทอยปกติ</button>
-      <button class="opt ${settings.diceDeck ? 'sel' : ''}" data-a="dice" data-v="1">🃏 สำรับเต๋า<br><small>ทุกเลขออกตามสัดส่วนแน่นอน</small></button></div>
+      <button class="opt ${settings.diceDeck ? 'sel' : ''}" data-a="dice" data-v="1">🃏 เต๋าแบบเรียงสำรับ<br><small>ทุกเลขออกครบตามสัดส่วน</small></button></div>
     <div class="row end">${fromMenu ? '<button class="btn" data-a="back">กลับ</button>' : ''}
       <button class="btn ok big2" data-a="start" ${opp.length === 3 ? '' : 'disabled'}>🆕 เริ่มเกมใหม่</button></div>`;
   const handler = (act, d) => {
@@ -957,7 +1065,15 @@ function showStart(fromMenu = false) {
     if (act === 'rand') opp = shuffle(Object.keys(G.BOTS)).slice(0, 3);
     if (act === 'diff') settings.difficulty = d.v;
     if (act === 'dice') settings.diceDeck = d.v === '1';
+    if (act === 'start' && !d.sure && ((S && S.phase !== 'over') || hasSave)) {
+      openModal(`<h2>เกมที่เล่นค้างอยู่จะหายไป</h2><p>เริ่มเกมใหม่จริงไหม?</p>
+        <div class="row end gap"><button class="btn big2" data-a="cancel">ไม่ใช่ เล่นต่อ</button><button class="btn warn big2" data-a="start" data-sure="1">ใช่ เริ่มใหม่</button></div>`,
+      handler);
+      return;
+    }
+    if (act === 'cancel') { if (S) closeModal(); else openModal(render(), handler); return; }
     if (act === 'start') {
+      eventLog = []; forMom = [];
       settings.opponents = opp;
       saveSettings();
       closeModal();
@@ -1005,8 +1121,9 @@ function showGameOver() {
       const hid = G.hiddenVP(S, p.id);
       return `<div class="row res-line"><b>${i + 1}.</b> ${p.avatar} ${p.name} — <b>${G.totalVP(S, p.id)} แต้ม</b>${hid ? ` <small>(มี 🏛️ อนุสาวรีย์ซ่อนไว้ ${hid})</small>` : ''}</div>`;
     }).join('')}
-    <div class="row end"><button class="btn" data-a="stats">📊 สถิติลูกเต๋า</button><button class="btn ok big2" data-a="again">🔄 เล่นอีกครั้ง</button></div>`,
+    <div class="row end"><button class="btn" data-a="board">🗺️ ดูกระดาน</button><button class="btn" data-a="stats">📊 สถิติลูกเต๋า</button><button class="btn ok big2" data-a="again">🔄 เล่นอีกครั้ง</button></div>`,
   act => {
+    if (act === 'board') { closeModal(); banner('จบเกมแล้ว — เล่นใหม่ได้ที่ ⚙️ เมนู → 🆕 เกมใหม่'); }
     if (act === 'stats') openStats();
     if (act === 'again') showStart(true);
   });

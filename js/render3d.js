@@ -10,7 +10,7 @@ import { PIPS } from './board.js';
 
 export const RES_EMO = { wood: '🪵', brick: '🧱', sheep: '🐑', wheat: '🌾', ore: '🪨' };
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
-const MODEL_DIR = 'assets/toy/';
+const MODEL_DIR = new URL('../assets/toy/', import.meta.url).href;
 const TOP = 0.3;          // tile top height
 const SQ3 = Math.sqrt(3);
 
@@ -131,22 +131,62 @@ function wheatGeometry(n = 7, seed = 7) {
 
 /** A whole wheat field for one tile: bundles on a jittered grid, leaving the number token clear.
  *  Bundles near the camera side are shorter so they never hide the token. */
-function wheatFieldGeometry(r, low) {
-  const bundle = wheatGeometry(5, 11);
-  const step = low ? 0.21 : 0.165, parts = [];
-  for (let row = -6; row <= 6; row++) for (let col = -6; col <= 6; col++) {
+/** Jittered grid of spots on one tile top, outside the number token and inside the hex edge.
+ *  `front` marks spots between the token and the camera: things there must stay short. */
+function scatter(r, step, rMin = 0.4, edge = 0.74) {
+  const out = [];
+  for (let row = -7; row <= 7; row++) for (let col = -7; col <= 7; col++) {
     const x = (col + (row & 1) * 0.5) * step + (r() - 0.5) * step * 0.5;
     const z = row * step * 0.866 + (r() - 0.5) * step * 0.5;
     const d = Math.hypot(x, z);
-    // inside the hex top (pointy-top, inradius ~0.84 at size 0.97), outside the token
     const t = ((Math.atan2(z, x) % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3);  // flat sides face multiples of 60deg
-    const hexR = 0.74 / Math.cos(Math.PI / 6 - Math.abs(t - Math.PI / 6));
-    if (d < 0.4 || d > hexR) continue;
-    const front = z > 0 && d < 0.62;
-    const sc = (front ? 1.05 : 1.35) + r() * 0.3;
-    parts.push(bundle.clone().scale(sc, sc * (0.9 + r() * 0.25), sc).rotateY(r() * 6.28).translate(x, 0, z));
+    if (d < rMin || d > edge / Math.cos(Math.PI / 6 - Math.abs(t - Math.PI / 6))) continue;
+    out.push({ x, z, d, front: z > 0 && d < 0.66 });
+  }
+  return out;
+}
+
+function wheatFieldGeometry(r, low) {
+  const bundle = wheatGeometry(5, 11), parts = [];
+  for (const p of scatter(r, low ? 0.21 : 0.165)) {
+    const sc = (p.front ? 1.05 : 1.35) + r() * 0.3;
+    parts.push(bundle.clone().scale(sc, sc * (0.9 + r() * 0.25), sc).rotateY(r() * 6.28).translate(p.x, 0, p.z));
   }
   return mergeGeometries(parts);
+}
+
+/** Grass tufts + little flowers for pastures, vertex-coloured, one mesh per tile. */
+function meadowGeometry(r, low) {
+  const parts = [], col = new THREE.Color();
+  const FLOW = [0xffffff, 0xffe066, 0xff8fb1, 0xb18cff];
+  const paint = (g, c) => {
+    col.set(c); const n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.toArray(a, i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+  };
+  for (const p of scatter(r, low ? 0.17 : 0.13, 0.36, 0.8)) {
+    if (r() < 0.22) {  // flower: stem-less blob on a tiny leaf
+      const f = new THREE.SphereGeometry(0.03, 7, 5).scale(1, 0.7, 1).translate(p.x, 0.035, p.z);
+      parts.push(paint(f.toNonIndexed(), FLOW[(r() * FLOW.length) | 0]));
+    } else {
+      for (let k = 0; k < 3; k++) {
+        const h = 0.05 + r() * 0.05;
+        const blade = new THREE.ConeGeometry(0.018, h, 4).translate(0, h / 2, 0)
+          .rotateZ((r() - 0.5) * 0.6).rotateY(r() * 6.28)
+          .translate(p.x + (r() - 0.5) * 0.05, 0, p.z + (r() - 0.5) * 0.05);
+        parts.push(paint(blade.toNonIndexed(), r() < 0.5 ? 0x6cc24a : 0x89d65a));
+      }
+    }
+  }
+  return mergeGeometries(parts);
+}
+
+/** Pebbles / small stones for hills, mountains, desert (one merged mesh). */
+function pebbleGeometry(r, pts, size, squash = 0.6) {
+  return mergeGeometries(pts.map(p => {
+    const s = size * (0.6 + r() * 0.8);
+    return new THREE.IcosahedronGeometry(s, 0).scale(1 + r() * 0.4, squash, 1 + r() * 0.3).rotateY(r() * 6.28).translate(p.x, s * squash * 0.5, p.z);
+  }));
 }
 
 /** Vinyl material whose vertices sway with the wind (amount grows with height). */
@@ -288,6 +328,27 @@ export class Renderer3D {
 
   model(n) { return this.models[n] ? this.models[n].clone() : fallbackModel(n); }
 
+  /** Many copies of a model as InstancedMeshes (one draw call per sub-mesh). items: [{x, z, s, ry}] in tile space. */
+  instanced(n, items, shadow = true) {
+    const g = new THREE.Group(), src = this.models[n] || fallbackModel(n);
+    if (!items.length) return g;
+    src.updateMatrixWorld(true);
+    const inv = src.matrixWorld.clone().invert(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    src.traverse(o => {
+      if (!o.isMesh) return;
+      const rel = inv.clone().multiply(o.matrixWorld);
+      const im = new THREE.InstancedMesh(o.geometry, o.material, items.length);
+      items.forEach((it, i) => {
+        m.compose(new THREE.Vector3(it.x, TOP, it.z), q.setFromAxisAngle(up, it.ry), new THREE.Vector3(it.s, it.s, it.s));
+        im.setMatrixAt(i, m.clone().multiply(rel));
+      });
+      im.castShadow = shadow && this.tier !== 'low'; im.receiveShadow = true;
+      im.computeBoundingSphere();
+      g.add(im);
+    });
+    return g;
+  }
+
   // ---------- static scene ----------
   buildWater() {
     const uni = { uTime: { value: 0 } };
@@ -333,12 +394,16 @@ export class Renderer3D {
     // Tiles
     this.tiles = [];
     const tileGeo = hexPrism(0.97, TOP, 0.07);
-    const tokenGeo = new THREE.CylinderGeometry(0.3, 0.32, 0.06, 40);
+    const tokenGeo = new THREE.CylinderGeometry(0.35, 0.37, 0.06, 40);  // big numbers for tired eyes
     const tokenSide = new THREE.MeshStandardMaterial({ color: 0xe9d5a6, roughness: 0.5 });
     const brickGeo = brickGeometry();
     this.windUni = this.windUni || { value: 0 };
     const wheatMat = windyMat(0xf2b72c, tier, this.windUni), brickMat = vinylMat(0xd8643a, tier);
     const moundMat = vinylMat(0xc9744a, tier);
+    this.meadowMat = windyMat(0xffffff, tier, this.windUni); this.meadowMat.vertexColors = true;
+    this.stoneMat = new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.8, flatShading: true });
+    this.sandStoneMat = new THREE.MeshStandardMaterial({ color: 0xcfa86a, roughness: 0.8, flatShading: true });
+    this.duneMat = new THREE.MeshStandardMaterial({ color: 0xf1d79a, roughness: 0.95 });
     for (const h of b.hexes) {
       const tg = new THREE.Group(); tg.position.set(h.x, 0, h.y);
       const tile = new THREE.Mesh(tileGeo, vinylMat(TERR[h.terrain], tier));
@@ -360,41 +425,72 @@ export class Renderer3D {
       };
       const extra = (obj, x, z) => { obj.position.set(x, TOP, z); obj.rotation.y = r() * Math.PI * 2; tg.add(obj); return obj; };
       switch (h.terrain) {
-        case 'forest':
-          for (let k = 0; k < 4; k++) { const o = put(this.model(k === 2 ? 'tree' : 'pine'), k); o.scale.setScalar(0.85 + r() * 0.3); this.sway.push(o); }
-          extra(this.model('pine'), 0.5, 0.42).scale.setScalar(0.6);
-          extra(this.model('pine'), -0.5, 0.42).scale.setScalar(0.55);
+        case 'forest': {
+          // a dense wood: hero trees sway, the rest are instanced fillers
+          for (let k = 0; k < 3; k++) { const o = put(this.model(k === 2 ? 'tree' : 'pine'), k); o.scale.setScalar(0.9 + r() * 0.25); this.sway.push(o); }
+          const pines = [], trees = [];
+          for (const p of scatter(r, tier === 'low' ? 0.3 : 0.24, 0.42, 0.78)) {
+            const it = { x: p.x, z: p.z, s: p.front ? 0.38 + r() * 0.1 : 0.55 + r() * 0.3, ry: r() * 6.28 };
+            (r() < 0.7 ? pines : trees).push(it);
+          }
+          tg.add(this.instanced('pine', pines), this.instanced('tree', trees));
           break;
-        case 'pasture':
-          for (let k = 0; k < 3; k++) { const o = put(this.model('sheep'), k, 0.58); o.rotation.y = (r() - 0.5) * 1.4; o.userData.bob = r() * 6; this.sway.push(o); }  // face the camera-ish
-          extra(this.model('tree'), 0.52, 0.4).scale.setScalar(0.6);
+        }
+        case 'pasture': {
+          for (let k = 0; k < 4; k++) { const o = put(this.model('sheep'), k, 0.56); o.rotation.y = (r() - 0.5) * 1.4; o.userData.bob = r() * 6; this.sway.push(o); }  // face the camera-ish
+          const mead = new THREE.Mesh(meadowGeometry(r, tier === 'low'), this.meadowMat);
+          mead.position.y = TOP; tg.add(mead);
+          const bushes = scatter(r, 0.5, 0.5, 0.78).filter(p => !p.front).slice(0, 3).map(p => ({ x: p.x, z: p.z, s: 0.4 + r() * 0.15, ry: r() * 6.28 }));
+          tg.add(this.instanced('tree', bushes));
           break;
+        }
         case 'fields': {
           const m = new THREE.Mesh(wheatFieldGeometry(r, tier === 'low'), wheatMat);
           m.position.y = TOP; m.castShadow = true;
           tg.add(m);
           break;
         }
-        case 'hills':
-          for (let k = 0; k < 3; k++) { const m = new THREE.Mesh(brickGeo, brickMat); m.castShadow = true; put(m, k, 0.58).scale.setScalar(1.1 + r() * 0.4); }
-          { const md = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), moundMat); md.castShadow = true; put(md, 3, 0.55).scale.set(1, 0.7, 1); }
+        case 'hills': {
+          // brick-works: stacks of bricks, clay mounds, loose clay pebbles
+          const spots = scatter(r, 0.3, 0.42, 0.74);
+          const stacks = [];
+          spots.forEach((p, i) => {
+            if (i % 3 === 2) {
+              const md = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), moundMat);
+              md.castShadow = true; md.position.set(p.x, TOP, p.z); md.scale.set(1, p.front ? 0.45 : 0.75, 1); tg.add(md);
+            } else stacks.push(brickGeo.clone().scale(...Array(3).fill(p.front ? 0.9 : 1.2 + r() * 0.3)).rotateY(r() * 6.28).translate(p.x, 0, p.z));
+          });
+          const bm = new THREE.Mesh(mergeGeometries(stacks), brickMat); bm.position.y = TOP; bm.castShadow = true; tg.add(bm);
+          const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.14, 0.38, 0.8).filter(() => r() < 0.5), 0.028), moundMat);
+          pm.position.y = TOP; tg.add(pm);
           break;
-        case 'mountains':
+        }
+        case 'mountains': {
           // peaks sit behind the number token (away from the camera) so it stays readable
           for (const [deg, rad, sc] of [[270, 0.56, 0.95], [205, 0.64, 0.68], [335, 0.64, 0.6]]) {
             const a = THREE.MathUtils.degToRad(deg);
             extra(this.model('rock'), Math.cos(a) * rad, Math.sin(a) * rad).scale.setScalar(sc);
           }
+          const small = scatter(r, 0.22, 0.44, 0.76).filter(p => p.z > -0.25 || Math.abs(p.x) > 0.55)
+            .map(p => ({ x: p.x, z: p.z, s: p.front ? 0.22 + r() * 0.08 : 0.3 + r() * 0.14, ry: r() * 6.28 }));
+          tg.add(this.instanced('rock', small));
+          const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.15, 0.38, 0.8).filter(() => r() < 0.45), 0.03), this.stoneMat);
+          pm.position.y = TOP; pm.castShadow = tier !== 'low'; tg.add(pm);
           break;
-        case 'desert':
+        }
+        case 'desert': {
           // cacti face the camera so their smiley face shows
           put(this.model('cactus'), 0, 0.5).scale.setScalar(1.15); tg.children.at(-1).rotation.y = (r() - 0.5) * 0.5;
           put(this.model('cactus'), 1, 0.58).scale.setScalar(0.75); tg.children.at(-1).rotation.y = (r() - 0.5) * 0.5;
-          for (let k = 0; k < 5; k++) {
-            const p = new THREE.Mesh(new THREE.SphereGeometry(0.04 + r() * 0.03, 8, 6), new THREE.MeshStandardMaterial({ color: 0xd9c08a }));
-            p.position.set((r() - 0.5) * 1.1, TOP, (r() - 0.5) * 0.9); p.castShadow = true; tg.add(p);
-          }
+          const spots = scatter(r, 0.26, 0.42, 0.76);
+          const minis = spots.filter((p, i) => i % 3 === 0).map(p => ({ x: p.x, z: p.z, s: p.front ? 0.4 : 0.5 + r() * 0.2, ry: (r() - 0.5) * 0.6 }));
+          tg.add(this.instanced('cactus', minis));
+          const dunes = spots.filter((p, i) => i % 3 === 1 && !p.front).map(p => new THREE.SphereGeometry(0.16 + r() * 0.06, 14, 6, 0, 6.29, 0, Math.PI / 2).scale(1.4, 0.35, 1).rotateY(r() * 3).translate(p.x, 0, p.z));
+          if (dunes.length) { const dm = new THREE.Mesh(mergeGeometries(dunes), this.duneMat); dm.position.y = TOP; dm.receiveShadow = true; tg.add(dm); }
+          const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.13, 0.38, 0.8).filter(() => r() < 0.35), 0.026), this.sandStoneMat);
+          pm.position.y = TOP; pm.castShadow = tier !== 'low'; tg.add(pm);
           break;
+        }
       }
       if (tier === 'low') tg.traverse(o => { if (o.isMesh && o !== tile) o.castShadow = false; });  // cheaper shadows on old iPads
       tg.userData.hex = h.id;
@@ -614,9 +710,9 @@ export class Renderer3D {
     const b = this.board, e = b.edges[eid], va = b.vertices[e.a], vb = b.vertices[e.b];
     const g = new THREE.Group();
     const dx = vb.x - va.x, dz = vb.y - va.y, len = Math.hypot(dx, dz);
-    const m = new THREE.Mesh(new RoundedBoxGeometry(len * 0.64, 0.1, 0.15, 3, 0.04), this.colorMat(color));
+    const m = new THREE.Mesh(new RoundedBoxGeometry(len * 0.64, 0.11, 0.19, 3, 0.045), this.colorMat(color));
     m.position.y = 0.05; m.castShadow = true; m.receiveShadow = true;
-    const edge = new THREE.Mesh(new RoundedBoxGeometry(len * 0.67, 0.07, 0.19, 2, 0.03), this.colorMat('#3a2a1a'));
+    const edge = new THREE.Mesh(new RoundedBoxGeometry(len * 0.67, 0.07, 0.24, 2, 0.03), this.colorMat('#3a2a1a'));
     edge.position.y = 0.03;
     g.add(edge, m);
     g.position.set((va.x + vb.x) / 2, TOP, (va.y + vb.y) / 2);
@@ -728,18 +824,22 @@ export class Renderer3D {
           this.fx.add(ring); this.fxPulse.push({ m: ring, kind: 'alpha' });
         } else if (type === 'road') {
           const p = this.worldOf('road', id);
+          // bright road ghost + a ring marker as big as the house spots, outlined so it shows on gold wheat too
           const ghost = this.makeRoad(id, '#ffffff');
-          ghost.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthTest: false }); o.renderOrder = 9; } });
+          ghost.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ color: 0xfff3a0, transparent: true, opacity: 0.85, depthTest: false }); o.renderOrder = 9; } });
           this.fx.add(ghost);
-          const dot = top(new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffb300 })));
-          dot.position.copy(p).add(new THREE.Vector3(0, 0.08, 0));
-          this.fx.add(dot); this.fxPulse.push({ m: dot, kind: 'scale' });
+          const y = new THREE.Vector3(0, 0.04, 0);
+          const disc = top(new THREE.Mesh(new THREE.CircleGeometry(0.15, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.75 })), 10);
+          const ring = top(new THREE.Mesh(new THREE.RingGeometry(0.15, 0.2, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff9800 })), 11);
+          const edge = top(new THREE.Mesh(new THREE.RingGeometry(0.2, 0.23, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3a2a1a, opacity: 0.85 })), 11);
+          for (const m of [disc, ring, edge]) { m.position.copy(p).add(y); this.fx.add(m); this.fxPulse.push({ m, kind: 'scale' }); }
         } else {
           const p = this.worldOf('vertex', id);
           const disc = top(new THREE.Mesh(new THREE.CircleGeometry(0.17, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, opacity: 0.55 })));
           const ring = top(new THREE.Mesh(new THREE.RingGeometry(0.17, 0.22, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb300 })), 11);
-          disc.position.copy(p); ring.position.copy(p);
-          this.fx.add(disc, ring); this.fxPulse.push({ m: disc, kind: 'scale' }, { m: ring, kind: 'scale' });
+          const edge = top(new THREE.Mesh(new THREE.RingGeometry(0.22, 0.25, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3a2a1a, opacity: 0.85 })), 11);
+          disc.position.copy(p); ring.position.copy(p); edge.position.copy(p);
+          this.fx.add(disc, ring, edge); this.fxPulse.push({ m: disc, kind: 'scale' }, { m: ring, kind: 'scale' }, { m: edge, kind: 'scale' });
         }
       }
     }
