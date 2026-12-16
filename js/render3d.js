@@ -18,7 +18,7 @@ const TERR = {
   forest: 0x5cc25a, hills: 0xf09a62, pasture: 0xa8e46e, fields: 0xffd65c, mountains: 0xb8c3d1, desert: 0xf7e2a8,
 };
 // Target heights (world units) for loaded models.
-const MODEL_H = { house: 0.52, city: 0.78, robber: 0.66, sheep: 0.33, pine: 0.56, tree: 0.5, rock: 0.62, cactus: 0.42, harbor: 0.55 };
+const MODEL_H = { house: 0.46, city: 1.0, robber: 0.66, sheep: 0.33, pine: 0.56, tree: 0.5, rock: 0.62, cactus: 0.42, harbor: 0.55 };
 const VINYL = new Set(['house', 'city', 'harbor']);
 
 /** Pick a quality tier. Old iPads and small GPUs get 'low'. ?q=low|high overrides. */
@@ -97,6 +97,20 @@ function tokenTexture(n) {
   });
 }
 
+const guideTex = {};
+/** Little sign over a free spot: "🏠" if she can build now, "🛤️×n" if n more roads are needed. */
+function guideTexture(n) {
+  if (guideTex[n]) return guideTex[n];
+  return (guideTex[n] = canvasTex(160, 100, (c, w, h) => {
+    c.fillStyle = n === 0 ? '#2fa043' : '#fff6df'; c.strokeStyle = '#3a2a1a'; c.lineWidth = 6;
+    c.beginPath(); c.roundRect(4, 4, w - 8, h - 8, 26); c.fill(); c.stroke();
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `56px ${EMOJI_FONT}`;
+    if (n === 0) c.fillText('🏠', w / 2, h / 2 + 3);
+    else { c.fillText('🛤️', w / 2 - 22, h / 2 + 3); c.fillStyle = '#3a2a1a'; c.font = 'bold 50px sans-serif'; c.fillText(`${n}`, w / 2 + 42, h / 2 + 4); }
+  }));
+}
+
 function portTexture(type) {
   return canvasTex(256, 256, (c, w, h) => {
     c.fillStyle = '#ffffff'; c.beginPath(); c.arc(w / 2, h / 2, w / 2 - 6, 0, Math.PI * 2); c.fill();
@@ -148,8 +162,8 @@ function scatter(r, step, rMin = 0.4, edge = 0.74) {
 
 function wheatFieldGeometry(r, low) {
   const bundle = wheatGeometry(5, 11), parts = [];
-  for (const p of scatter(r, low ? 0.21 : 0.165)) {
-    const sc = (p.front ? 1.05 : 1.35) + r() * 0.3;
+  for (const p of scatter(r, low ? 0.2 : 0.155, 0.4, 0.62)) {
+    const sc = (p.front ? 1.0 : 1.2) + r() * 0.25;
     parts.push(bundle.clone().scale(sc, sc * (0.9 + r() * 0.25), sc).rotateY(r() * 6.28).translate(p.x, 0, p.z));
   }
   return mergeGeometries(parts);
@@ -417,7 +431,7 @@ export class Renderer3D {
       }
       // Decorations on edge-midpoint directions; skip the two nearest the camera so tokens stay clear.
       const dirs = [0, 3, 4, 5].sort(() => r() - 0.5);
-      const put = (obj, k, rad = 0.6, jit = 0.06) => {
+      const put = (obj, k, rad = 0.52, jit = 0.05) => {
         const a = (Math.PI / 3) * dirs[k] + (r() - 0.5) * 0.4;
         obj.position.set(Math.cos(a) * rad + (r() - 0.5) * jit, TOP, Math.sin(a) * rad + (r() - 0.5) * jit);
         obj.rotation.y = r() * Math.PI * 2;
@@ -429,7 +443,7 @@ export class Renderer3D {
           // a dense wood: hero trees sway, the rest are instanced fillers
           for (let k = 0; k < 3; k++) { const o = put(this.model(k === 2 ? 'tree' : 'pine'), k); o.scale.setScalar(0.9 + r() * 0.25); this.sway.push(o); }
           const pines = [], trees = [];
-          for (const p of scatter(r, tier === 'low' ? 0.3 : 0.24, 0.42, 0.78)) {
+          for (const p of scatter(r, tier === 'low' ? 0.27 : 0.21, 0.42, 0.6)) {
             const it = { x: p.x, z: p.z, s: p.front ? 0.38 + r() * 0.1 : 0.55 + r() * 0.3, ry: r() * 6.28 };
             (r() < 0.7 ? pines : trees).push(it);
           }
@@ -437,10 +451,10 @@ export class Renderer3D {
           break;
         }
         case 'pasture': {
-          for (let k = 0; k < 4; k++) { const o = put(this.model('sheep'), k, 0.56); o.rotation.y = (r() - 0.5) * 1.4; o.userData.bob = r() * 6; this.sway.push(o); }  // face the camera-ish
+          for (let k = 0; k < 4; k++) { const o = put(this.model('sheep'), k, 0.52); o.rotation.y = (r() - 0.5) * 1.4; o.userData.bob = r() * 6; this.sway.push(o); }  // face the camera-ish
           const mead = new THREE.Mesh(meadowGeometry(r, tier === 'low'), this.meadowMat);
           mead.position.y = TOP; tg.add(mead);
-          const bushes = scatter(r, 0.5, 0.5, 0.78).filter(p => !p.front).slice(0, 3).map(p => ({ x: p.x, z: p.z, s: 0.4 + r() * 0.15, ry: r() * 6.28 }));
+          const bushes = scatter(r, 0.5, 0.5, 0.6).filter(p => !p.front).slice(0, 3).map(p => ({ x: p.x, z: p.z, s: 0.4 + r() * 0.15, ry: r() * 6.28 }));
           tg.add(this.instanced('tree', bushes));
           break;
         }
@@ -452,7 +466,7 @@ export class Renderer3D {
         }
         case 'hills': {
           // brick-works: stacks of bricks, clay mounds, loose clay pebbles
-          const spots = scatter(r, 0.3, 0.42, 0.74);
+          const spots = scatter(r, 0.27, 0.42, 0.6);
           const stacks = [];
           spots.forEach((p, i) => {
             if (i % 3 === 2) {
@@ -467,11 +481,11 @@ export class Renderer3D {
         }
         case 'mountains': {
           // peaks sit behind the number token (away from the camera) so it stays readable
-          for (const [deg, rad, sc] of [[270, 0.56, 0.95], [205, 0.64, 0.68], [335, 0.64, 0.6]]) {
+          for (const [deg, rad, sc] of [[270, 0.54, 0.9], [205, 0.56, 0.62], [335, 0.56, 0.56]]) {
             const a = THREE.MathUtils.degToRad(deg);
             extra(this.model('rock'), Math.cos(a) * rad, Math.sin(a) * rad).scale.setScalar(sc);
           }
-          const small = scatter(r, 0.22, 0.44, 0.76).filter(p => p.z > -0.25 || Math.abs(p.x) > 0.55)
+          const small = scatter(r, 0.2, 0.44, 0.6).filter(p => p.z > -0.25 || Math.abs(p.x) > 0.55)
             .map(p => ({ x: p.x, z: p.z, s: p.front ? 0.22 + r() * 0.08 : 0.3 + r() * 0.14, ry: r() * 6.28 }));
           tg.add(this.instanced('rock', small));
           const pm = new THREE.Mesh(pebbleGeometry(r, scatter(r, 0.15, 0.38, 0.8).filter(() => r() < 0.45), 0.03), this.stoneMat);
@@ -481,8 +495,8 @@ export class Renderer3D {
         case 'desert': {
           // cacti face the camera so their smiley face shows
           put(this.model('cactus'), 0, 0.5).scale.setScalar(1.15); tg.children.at(-1).rotation.y = (r() - 0.5) * 0.5;
-          put(this.model('cactus'), 1, 0.58).scale.setScalar(0.75); tg.children.at(-1).rotation.y = (r() - 0.5) * 0.5;
-          const spots = scatter(r, 0.26, 0.42, 0.76);
+          put(this.model('cactus'), 1, 0.52).scale.setScalar(0.75); tg.children.at(-1).rotation.y = (r() - 0.5) * 0.5;
+          const spots = scatter(r, 0.24, 0.42, 0.6);
           const minis = spots.filter((p, i) => i % 3 === 0).map(p => ({ x: p.x, z: p.z, s: p.front ? 0.4 : 0.5 + r() * 0.2, ry: (r() - 0.5) * 0.6 }));
           tg.add(this.instanced('cactus', minis));
           const dunes = spots.filter((p, i) => i % 3 === 1 && !p.front).map(p => new THREE.SphereGeometry(0.16 + r() * 0.06, 14, 6, 0, 6.29, 0, Math.PI / 2).scale(1.4, 0.35, 1).rotateY(r() * 3).translate(p.x, 0, p.z));
@@ -663,6 +677,8 @@ export class Renderer3D {
 
   redraw() { if (this.s) this.syncPieces(false); }
   setHighlight(type, cands) { this.hl = type ? { type, cands } : null; this.sel = null; this.buildFx(); }
+  /** Guide: where a house could go. spots = [{ v, n }] where n = roads still needed (0 = can build now). */
+  setGuide(spots) { this.guide = spots && spots.length ? spots : null; this.buildFx(); }
   setSelected(type, id, color) { this.sel = { type, id, color }; this.buildFx(); }
   glowHexes(ids) {
     this.glow = ids; this.glowUntil = performance.now() + 1800;
@@ -711,9 +727,9 @@ export class Renderer3D {
     const g = new THREE.Group();
     const dx = vb.x - va.x, dz = vb.y - va.y, len = Math.hypot(dx, dz);
     const m = new THREE.Mesh(new RoundedBoxGeometry(len * 0.64, 0.11, 0.19, 3, 0.045), this.colorMat(color));
-    m.position.y = 0.05; m.castShadow = true; m.receiveShadow = true;
-    const edge = new THREE.Mesh(new RoundedBoxGeometry(len * 0.67, 0.07, 0.24, 2, 0.03), this.colorMat('#3a2a1a'));
-    edge.position.y = 0.03;
+    m.position.y = 0.09; m.castShadow = true; m.receiveShadow = true;
+    const edge = new THREE.Mesh(new RoundedBoxGeometry(len * 0.67, 0.12, 0.24, 2, 0.03), this.colorMat('#3a2a1a'));
+    edge.position.y = 0.06;
     g.add(edge, m);
     g.position.set((va.x + vb.x) / 2, TOP, (va.y + vb.y) / 2);
     g.rotation.y = -Math.atan2(dz, dx);
@@ -724,8 +740,9 @@ export class Renderer3D {
     const v = this.board.vertices[vid];
     const g = new THREE.Group();
     const big = type === 'city';
-    const rad = big ? 0.38 : 0.3;
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(rad + 0.025, rad + 0.04, 0.06, 32), this.colorMat('#3a2a1a'));
+    const rad = big ? 0.44 : 0.28;
+    // a city sits on a thick gold rim so it never looks like a house
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(rad + (big ? 0.05 : 0.025), rad + (big ? 0.07 : 0.04), big ? 0.1 : 0.06, 32), this.colorMat(big ? '#ffc61a' : '#3a2a1a'));
     rim.position.y = 0.03;
     const base = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad + 0.01, 0.08, 32), this.colorMat(color));
     base.position.y = 0.05; base.castShadow = base.receiveShadow = true;
@@ -743,6 +760,12 @@ export class Renderer3D {
     knob.position.set(rad * 0.75, ph + 0.1, -rad * 0.45);
     flag.userData.flag = true;
     g.add(knob);
+    if (big) {  // second flag on the other side
+      const p2 = pole.clone(), f2 = flag.clone(), k2 = knob.clone();
+      for (const o of [p2, f2, k2]) o.position.x = -rad * 0.75;
+      g.add(p2, f2, k2);
+      if (!ghost) this.sway.push(f2);
+    }
     g.add(rim, base, m, pole, flag);
     g.position.set(v.x, TOP, v.y);
     if (!ghost) this.sway.push(flag);
@@ -841,6 +864,20 @@ export class Renderer3D {
           disc.position.copy(p); ring.position.copy(p); edge.position.copy(p);
           this.fx.add(disc, ring, edge); this.fxPulse.push({ m: disc, kind: 'scale' }, { m: ring, kind: 'scale' }, { m: edge, kind: 'scale' });
         }
+      }
+    }
+    if (this.guide && !this.hl) {
+      for (const { v, n } of this.guide) {
+        const p = this.worldOf('vertex', v);
+        const col = n === 0 ? 0x2fd04a : 0xffd34d;
+        const disc = top(new THREE.Mesh(new THREE.CircleGeometry(0.15, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, opacity: n === 0 ? 0.85 : 0.6 })), 10);
+        const edge = top(new THREE.Mesh(new THREE.RingGeometry(0.15, 0.19, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3a2a1a, opacity: 0.8 })), 11);
+        disc.position.copy(p); edge.position.copy(p);
+        this.fx.add(disc, edge);
+        if (n === 0) this.fxPulse.push({ m: disc, kind: 'scale' }, { m: edge, kind: 'scale' });
+        const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: guideTexture(n), depthTest: false, transparent: true }));
+        label.scale.set(n === 0 ? 0.42 : 0.5, n === 0 ? 0.42 * 0.62 : 0.5 * 0.62, 1); label.position.copy(p).add(new THREE.Vector3(0, 0.32, 0)); label.renderOrder = 13;
+        this.fx.add(label);
       }
     }
     if (this.sel) {

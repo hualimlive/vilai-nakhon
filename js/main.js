@@ -22,9 +22,10 @@ const SPD = { slow: 1.6, normal: 1, fast: 0.55 };
 const DIFF = { easy: 'สบาย ๆ', normal: 'ปกติ', hard: 'เก่ง' };
 
 const settings = Object.assign(
-  { ts: 1.1, music: true, sfx: true, speed: 'normal', difficulty: 'normal', diceDeck: false, opponents: ['papa', 'iw', 'base'] },
+  { ts: 1.22, music: true, sfx: true, speed: 'normal', difficulty: 'normal', diceDeck: false, opponents: ['papa', 'iw', 'base'], guide: true },
   JSON.parse(localStorage.getItem(SET_KEY) || '{}'),
 );
+if (!settings.v2) { settings.ts = 1.22; settings.v2 = true; localStorage.setItem(SET_KEY, JSON.stringify(settings)); }  // 2026-12: biggest text by default
 
 // 3D cartoon board when WebGL works (setting g3d=false or ?g=2d forces the flat 2D board).
 const want3D = settings.g3d !== false && new URLSearchParams(location.search).get('g') !== '2d' && webglAvailable();
@@ -93,8 +94,8 @@ function renderPlayers() {
       + (S.largestArmy === pid ? '<span class="badge">🛡️ ทหารมากสุด +2</span>' : '');
     const active = S.current === pid && S.phase !== 'over' ? 'active' : '';
     return `<div class="pcard ${active} ${isLight(p.color) ? 'light' : ''}" id="pc${pid}" style="--c:${p.color}">
-      <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}${active ? '<span class="now">ตานี้</span>' : ''}</span><span class="vp">${vp}</span></div>
-      <div class="sub"><span>📦${G.total(p.res)}</span><span>⭐${p.dev.length}</span><span>🛡️${p.knights}</span><span>🛤️${S.roadLens[pid]}</span>${badges}</div>
+      <div class="top"><span class="av">${avImg(avKey(p), p.avatar)}</span><span class="nm">${p.name}</span><span class="vp">${vp}</span></div>
+      <div class="sub">${active ? '<span class="now">▶ ตานี้</span>' : ''}<span>📦${G.total(p.res)}</span><span>⭐${p.dev.length}</span><span>🛡️${p.knights}</span><span>🛤️${S.roadLens[pid]}</span>${badges}</div>
     </div>`;
   }).join('');
 }
@@ -135,7 +136,49 @@ function updateHUD() {
   renderStore();
   updateButtons();
   R.redraw();
+  updateGuide();
 }
+
+// ---------- guide: where can mom still build a house? ----------
+/** Free house spots (nobody next to them) reachable with at most 2 more of her roads. n = roads needed. */
+function guideSpots() {
+  const b = S.board, own = o => o && o.p === 0;
+  const free = v => !S.vOwner[v] && !b.vertices[v].adj.some(a => S.vOwner[a]);
+  const dist = new Map(), q = [];
+  b.vertices.forEach((v, i) => {
+    if (own(S.vOwner[i]) || v.edges.some(e => S.eOwner[e] === 0)) { dist.set(i, 0); q.push(i); }
+  });
+  while (q.length) {
+    const v = q.shift(), d = dist.get(v);
+    if (d >= 2) continue;
+    if (S.vOwner[v] && !own(S.vOwner[v])) continue;  // other players' houses block roads
+    for (const e of b.vertices[v].edges) {
+      if (S.eOwner[e] !== null && S.eOwner[e] !== 0) continue;
+      const ed = b.edges[e], w = ed.a === v ? ed.b : ed.a;
+      const nd = d + (S.eOwner[e] === 0 ? 0 : 1);
+      if (!dist.has(w) || dist.get(w) > nd) { dist.set(w, nd); q.push(w); }
+    }
+  }
+  const legal = new Set(G.legalSettlements(S, 0));
+  const out = [];
+  for (const [v, d] of dist) if (free(v)) out.push({ v, n: legal.has(v) ? 0 : Math.max(1, d) });
+  // keep the board calm: the nearest spots only (2-road spots only when nothing is closer)
+  const near = Math.min(2, ...out.map(x => Math.max(1, x.n)));
+  return out.filter(x => x.n === 0 || x.n <= near);
+}
+function updateGuide() {
+  const btn = $('#guideBtn');
+  const show = typeof R.setGuide === 'function' && S && S.current === 0 && (S.phase === 'roll' || S.phase === 'main');
+  btn.classList.toggle('hidden', !show);
+  btn.classList.toggle('on', !!settings.guide);
+  if (typeof R.setGuide !== 'function') return;
+  R.setGuide(show && settings.guide && !mode ? guideSpots() : null);
+}
+$('#guideBtn').onclick = () => {
+  snd.click();
+  settings.guide = !settings.guide; saveSettings(); updateGuide();
+  flash(settings.guide ? '🟢 สร้างบ้านได้เลย · 🟡 ต้องต่อถนนก่อน (ตัวเลข = กี่เส้น)' : 'ปิดไกด์แล้ว');
+};
 
 // ---------- animations ----------
 function centerOf(el) {
@@ -237,6 +280,7 @@ async function animDice(d) {
 function awaitPick(type, cands, cancellable, label) {
   return new Promise(res => {
     mode = { type, cands, sel: null, res };
+    if (R.setGuide) R.setGuide(null);
     R.setHighlight(type, cands);
     $('#pickbar').classList.remove('hidden');
     $('#right').classList.add('picking');
@@ -255,6 +299,7 @@ function endPick(val) {
   $('#pickbar').classList.add('hidden');
   $('#right').classList.remove('picking');
   updateButtons();
+  updateGuide();
   if (m) m.res(val);
 }
 // Board input: a tap picks; one-finger drag pans (when zoomed); two-finger pinch or mouse wheel zooms.
@@ -778,6 +823,9 @@ $('#btnTrade').onclick = () => {
   if (!myTurn() || S.phase !== 'main') return;
   let tab = 'bank', give = null, get = null, results = null, done = '';
   const offer = { give: G.emptyRes(), get: G.emptyRes() };
+  const any = { give: 0, get: 0 };  // "อะไรก็ได้": the bot chooses the item
+  const anyStep = (side, v, max) => `<div class="stepper any"><button data-a="minus" data-r="any" data-side="${side}" ${v <= 0 ? 'disabled' : ''}>−</button>`
+    + `<span class="e">${side === 'give' ? '🎁' : '❓'}</span><b>${v}</b><button data-a="plus" data-r="any" data-side="${side}" ${v >= max ? 'disabled' : ''}>+</button><small>อะไรก็ได้</small></div>`;
   const render = () => {
     const p = S.players[0];
     const rates = G.tradeRates(S, 0);
@@ -793,15 +841,18 @@ $('#btnTrade').onclick = () => {
         แลก ${give ? EMO[give].repeat(rates[give]) : '…'} → ${get ? EMO[get] : '…'}</button></div>
         ${done ? `<p class="done">${done}</p>` : ''}`;
     } else {
-      const okOffer = G.total(offer.give) > 0 && G.total(offer.get) > 0 && RESOURCES.every(r => !(offer.give[r] && offer.get[r]));
-      h += `<div class="lbl">แม่ให้</div><div class="row">${RESOURCES.map(r => stepper(r, offer.give[r], { max: p.res[r], note: `มี ${p.res[r]}` }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="give"')).join('')}</div>
-        <div class="lbl">แม่ขอ</div><div class="row">${RESOURCES.map(r => stepper(r, offer.get[r], { max: 5 }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="get"')).join('')}</div>
+      const okOffer = G.total(offer.give) + any.give > 0 && G.total(offer.get) + any.get > 0 && RESOURCES.every(r => !(offer.give[r] && offer.get[r]));
+      h += `<div class="lbl">แม่ให้</div><div class="row">${RESOURCES.map(r => stepper(r, offer.give[r], { max: p.res[r], note: `มี ${p.res[r]}` }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="give"')).join('')}
+          ${anyStep('give', any.give, any.get ? 0 : 3)}</div>
+        <div class="lbl">แม่ขอ</div><div class="row">${RESOURCES.map(r => stepper(r, offer.get[r], { max: 5 }).replace(/data-a="(minus|plus)"/g, 'data-a="$1" data-side="get"')).join('')}
+          ${anyStep('get', any.get, any.give ? 0 : 3)}</div>
+        ${any.give || any.get ? `<p><small>${any.give ? `🎁 ให้อะไรก็ได้ ${any.give} ชิ้น = ให้คู่แข่งเลือกเองว่าอยากได้อะไรจากของที่แม่มี` : `❓ ขออะไรก็ได้ ${any.get} ชิ้น = ให้คู่แข่งเลือกเองว่าจะให้อะไร`}</small></p>` : ''}
         <div class="row end"><button class="btn ok big2" data-a="propose" ${okOffer ? '' : 'disabled'}>📣 เสนอให้ทุกคน</button></div>`;
       if (results) {
         h += results.map(x => {
           const b = S.players[x.pid];
           let btn = '';
-          if (x.ok) btn = `<button class="btn ok" data-a="deal" data-p="${x.pid}">แลกกับ${b.name}</button>`;
+          if (x.ok) btn = `<button class="btn ok" data-a="deal" data-p="${x.pid}">แลกกับ${b.name}: แม่ให้ ${resStr(x.botGets)} · แม่ได้ ${resStr(x.botGives)}</button>`;
           else if (x.counter) btn = `<button class="btn warn" data-a="counter" data-p="${x.pid}">${b.name}ขอเปลี่ยน: แม่ให้ ${resStr(x.counter.botGets)} · แม่ได้ ${resStr(x.counter.botGives)} — ตกลง</button>`;
           return `<div class="row"><span style="font-size:1.4rem">${b.avatar}</span><b>${b.name}:</b> “${x.line}” ${btn}</div>`;
         }).join('');
@@ -832,21 +883,24 @@ $('#btnTrade').onclick = () => {
       } else undoStack.pop();
     }
     if (act === 'plus' || act === 'minus') {
-      offer[d.side][d.r] = Math.max(0, offer[d.side][d.r] + (act === 'plus' ? 1 : -1));
+      if (d.r === 'any') any[d.side] = Math.max(0, any[d.side] + (act === 'plus' ? 1 : -1));
+      else offer[d.side][d.r] = Math.max(0, offer[d.side][d.r] + (act === 'plus' ? 1 : -1));
       results = null;
     }
     if (act === 'propose') {
       results = S.players.filter(b => b.isBot).map(b => {
-        const ev = AI.evaluateOffer(S, b.id, 0, offer.give, offer.get);
+        const ev = any.give || any.get
+          ? AI.anyOffer(S, b.id, 0, offer.give, offer.get, any.give ? 'give' : 'get', any.give || any.get)
+          : AI.evaluateOffer(S, b.id, 0, offer.give, offer.get);
         const key = ev.ok ? 'accept' : ev.reason === 'value' ? 'decline' : ev.reason; // counter / leader / none
-        return { pid: b.id, ok: ev.ok, counter: ev.counter, line: AI.say(b.personality, key) };
+        return { pid: b.id, ok: ev.ok, counter: ev.counter, botGets: ev.botGets || offer.give, botGives: ev.botGives || offer.get, line: AI.say(b.personality, key) };
       });
     }
     if (act === 'deal' || act === 'counter') {
       const bid = +d.p;
       const x = results.find(r => r.pid === bid);
-      const giveH = act === 'deal' ? offer.give : x.counter.botGets;
-      const getH = act === 'deal' ? offer.get : x.counter.botGives;
+      const giveH = act === 'deal' ? x.botGets : x.counter.botGets;
+      const getH = act === 'deal' ? x.botGives : x.counter.botGives;
       if (!G.playerTrade(S, 0, bid, giveH, getH)) return;
       undoStack = [];
       eventLog.push(`แม่ให้ ${resStr(giveH)} แลก ${resStr(getH)} กับ ${S.players[bid].name}`);

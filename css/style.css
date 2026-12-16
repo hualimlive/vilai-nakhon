@@ -35,7 +35,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   border: 2px solid rgba(0, 0, 0, .25);
 }
 .pcard .sub { display: flex; gap: .45rem; font-size: .95rem; flex-wrap: wrap; font-weight: 600; }
-.pcard .now { font-size: .72rem; background: #ffd34d; color: #3a2a1a; border-radius: .4rem; padding: 0 .3rem; margin-left: .25rem; vertical-align: middle; }
+.pcard .now { background: #ffd34d; color: #3a2a1a; border-radius: .4rem; padding: 0 .3rem; }
 .pcard.light { border-left-color: #c9c9c9; }
 .pcard.light .vp { color: #3a2a1a; text-shadow: none; border-color: #3a2a1a; }
 .pcard .badge { background: #ffe9a8; border-radius: .4rem; padding: 0 .25rem; }
@@ -176,8 +176,11 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .bar .cnt { position: absolute; width: 100%; text-align: center; font-size: .95rem; font-weight: 800; }
 .bar label { position: absolute; bottom: -1.4rem; width: 100%; text-align: center; font-weight: 900; }
 
-#zoomReset {
-  position: absolute; left: .4rem; bottom: .4rem; z-index: 6; border: none; border-radius: 2rem;
+#boardBtns { position: absolute; left: .4rem; bottom: .4rem; z-index: 6; display: flex; gap: .4rem; }
+#guideBtn.on { background: #2fa043; color: #fff; }
+.stepper.any { border-style: dashed; }
+#zoomReset, #guideBtn {
+  border: none; border-radius: 2rem;
   background: rgba(255, 250, 240, .92); font-size: 1rem; font-weight: 800; padding: .35rem .8rem;
   box-shadow: 0 3px 8px rgba(0, 0, 0, .35); min-height: 3rem;
 }

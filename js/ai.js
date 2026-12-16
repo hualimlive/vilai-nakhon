@@ -381,3 +381,34 @@ export function evaluateOffer(s, bid, fromPid, botGets, botGives) {
   }
   return { ok: false, reason: 'value' };
 }
+
+/**
+ * Open trade where one side says "anything": the bot picks the item honestly from its own point of view.
+ * side 'get': the human asks for n of anything (the bot gives what it can spare most).
+ * side 'give': the human offers n of anything (the bot asks for what it needs most among what the human has).
+ * Only the bot's top two choices are tried, so asking "anything" is not a way to fish for a yes.
+ */
+export function anyOffer(s, bid, fromPid, botGets, botGives, side, n) {
+  const b = s.players[bid], h = s.players[fromPid];
+  const P = PERS[b.personality] || PERS.bank;
+  const goal = goalOptions(s, bid)[0];
+  const cost = goal ? goal.cost : {};
+  let cands;
+  if (side === 'get') {
+    cands = RESOURCES.filter(r => b.res[r] >= n && !botGets[r] && !(botGives[r]))
+      .sort((x, y) => (b.res[y] - (cost[y] || 0) - P.w[y]) - (b.res[x] - (cost[x] || 0) - P.w[x]));
+  } else {
+    cands = RESOURCES.filter(r => h.res[r] >= n && !botGives[r] && !(botGets[r]))
+      .sort((x, y) => (Math.max(0, (cost[y] || 0) - b.res[y]) * 2 + P.w[y]) - (Math.max(0, (cost[x] || 0) - b.res[x]) * 2 + P.w[x]));
+  }
+  let last = { ok: false, reason: 'none' };
+  for (const r of cands.slice(0, 2)) {
+    const gets = side === 'give' ? { ...botGets, [r]: (botGets[r] || 0) + n } : botGets;
+    const gives = side === 'get' ? { ...botGives, [r]: (botGives[r] || 0) + n } : botGives;
+    const ev = evaluateOffer(s, bid, fromPid, gets, gives);
+    if (ev.ok) return { ok: true, botGets: gets, botGives: gives };
+    if (ev.counter && !last.counter) last = { ...ev };
+    else if (!last.counter) last = ev;
+  }
+  return last;
+}
